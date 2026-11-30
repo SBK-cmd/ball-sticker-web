@@ -4661,6 +4661,14 @@ function bahtText(value) {
       if (storageOK) {
         try { localStorage.setItem(k, JSON.stringify(v)); delete memOnly[k]; return true; }
         catch (e) {
+          // เต็ม → ล้างของที่สร้างใหม่ได้ก่อน (ไฟล์สำรอง/แคช · รูป data: ก้อนใหญ่ที่ค้างในใบเก่า — รูปจริงอยู่บนคลาวด์/Cloudinary) แล้วลองเขียนอีกครั้ง
+          try {
+            const big = x => { if (typeof x === 'string') return x.indexOf('data:') === 0 && x.length > 20000; return false; };
+            const strip = x => Array.isArray(x) ? x.map(strip).filter(y => !big(y)) : (x && typeof x === 'object' ? Object.keys(x).reduce((o, q) => { if (!big(x[q])) o[q] = strip(x[q]); return o; }, {}) : x);
+            Object.keys(localStorage).forEach(q => { if (q.indexOf('bs_tracking_backup_') === 0 || q === 'bs_quota_cache') localStorage.removeItem(q); });
+            ['bs_jobs', 'bs_bills', 'bs_wholesale', 'bs_quotes', 'bs_purchases', 'bs_customers'].forEach(q => { if (q === k) return; try { const raw = localStorage.getItem(q); if (raw && raw.indexOf('"data:') >= 0) localStorage.setItem(q, JSON.stringify(strip(JSON.parse(raw)))); } catch (e3) {} });
+            localStorage.setItem(k, JSON.stringify(strip(v))); delete memOnly[k]; return true;
+          } catch (e2) {}
           memOnly[k] = 1;
           if (!storeWarned) { storeWarned = true; try { toast('⚠️ พื้นที่เก็บในเครื่องเต็ม — ข้อมูลบางส่วนอยู่แค่ชั่วคราว (ข้อมูลที่ซิงก์คลาวด์แล้วไม่หาย) ลองล้างแคชเบราว์เซอร์หรือแจ้งทีมไอที'); } catch (_) {} }
         }
