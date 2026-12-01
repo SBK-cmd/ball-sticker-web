@@ -15087,6 +15087,7 @@ function bahtText(value) {
     if (act === 'jobpaid') { const key = btn.dataset.key || ''; if (!key) return; if (btn.dataset.paid) { markJobUnpaid(name, key); toast('ยกเลิกจ่าย ' + key + ' แล้ว'); } else { markJobsPaid(name, [key]); toast('ใบงาน ' + key + ' จ่ายแล้ว ✓'); } renderWholesaleHistory(); return; }
     if (act === 'autolink') { const r = whAutoLink(name); renderWholesaleHistory(); toast(r.linked ? 'ผูกใบงานให้แล้ว ' + r.linked + ' บรรทัด' + (r.left ? ' · เหลือ ' + r.left + ' บรรทัดที่ผูกเองไม่ได้ (ชื่อไม่ตรง/ตรงหลายงาน)' : ' · ครบทุกบรรทัด') : (r.left ? 'ไม่มีบรรทัดที่ผูกได้อัตโนมัติ · ' + r.left + ' บรรทัดต้องเลือกใบงานเอง' : 'ทุกบรรทัดผูกใบงานครบแล้ว')); return; }
     if (act === 'wtrack' || act === 'wtrackcopy' || act === 'wtrackopen') {   // ลิงก์ติดตามงานของร้านส่งนี้ (หน้าเดียวเห็นทุกใบงาน + ยอดค้าง)
+      try { owedSig = {}; store.get('bs_jobs', []).filter(j => /^JBS/i.test(String(j.no || '').trim()) && j.trackToken && String(j.jName || '').trim() === String(name || '').trim()).forEach(j => publicJobMirror(j, {noSib: true})); } catch (er) { console.error(er); }   // กดดู/ส่งลิงก์ = ส่งยอดล่าสุดขึ้นหน้าลูกค้าใหม่ทุกใบก่อน (กันหน้าลูกค้าค้างยอดเก่า)
       const url = chargeLinkFor(name); if (!url) { toast('ร้านนี้ยังไม่มีใบงานส่ง (JBS)'); return; }
       if (act === 'wtrackopen') {
         const old = document.getElementById('trkPop'); if (old) old.remove();
