@@ -146,6 +146,8 @@ function bahtText(value) {
         catch (e) {
           // เต็ม → ล้างของที่สร้างใหม่ได้ก่อน (ไฟล์สำรอง/แคช · รูป data: ก้อนใหญ่ที่ค้างในใบเก่า — รูปจริงอยู่บนคลาวด์/Cloudinary) แล้วลองเขียนอีกครั้ง
           try {
+            if (Date.now() - (store._lastFree || 0) < 60000) throw new Error('cooldown');   // ล้างพื้นที่ได้ไม่เกินนาทีละครั้ง — ไม่งั้นทุกครั้งที่เซฟจะ parse ข้อมูลทั้งก้อนซ้ำจนเครื่องหน่วง
+            store._lastFree = Date.now();
             const big = x => { if (typeof x === 'string') return x.indexOf('data:') === 0 && x.length > 20000; return false; };
             const strip = x => Array.isArray(x) ? x.map(strip).filter(y => !big(y)) : (x && typeof x === 'object' ? Object.keys(x).reduce((o, q) => { if (!big(x[q])) o[q] = strip(x[q]); return o; }, {}) : x);
             Object.keys(localStorage).forEach(q => { if (q.indexOf('bs_tracking_backup_') === 0 || q === 'bs_quota_cache') localStorage.removeItem(q); });
@@ -7237,7 +7239,9 @@ function bahtText(value) {
     const whBanner = '';   // เอาปุ่ม "รวมเข้าใบราคาส่งตามชื่อ" ออกจากหน้านี้ (ระบบรวมให้เองตอนบันทึกใบราคาส่งอยู่แล้ว · ฟังก์ชัน sweepWholesaleJobs ยังอยู่)
     const _whBannerOld = pendWh ? '<div class="wh-sweep"><span>🏷️ มีงานราคาส่ง <b>' + pendWh + '</b> ใบ ที่ยังไม่ได้รวมในใบราคาส่ง</span><button type="button" class="btn small good" id="whSweepBtn">รวมเข้าใบราคาส่งตามชื่อ</button></div>' : '';
     const noCount = {}; list.forEach(j => { const k = String(j.no || '').trim().toUpperCase(); if (k) noCount[k] = (noCount[k] || 0) + 1; });
-    const jhHtml = notice + whBanner + rcvBar + '<ul>' + shown.map(j => {
+    { const fk = [qq, fSt, fPg, fAc].join('|'); if (renderJobHistory._fk !== fk) { renderJobHistory._fk = fk; renderJobHistory._lim = 30; } }
+    const jhLim = renderJobHistory._lim || 30, jhCut = shown.length > jhLim;   // วาดทีละ 30 ใบ (ใบงานเยอะ = หน่วงตอนซิงก์) · กด "แสดงเพิ่ม" ต่อได้
+    const jhHtml = notice + whBanner + rcvBar + '<ul>' + shown.slice(0, jhLim).map(j => {
       const st = j.status || 'pending';
       const dupTag = noCount[String(j.no || '').trim().toUpperCase()] > 1 ? ' <span style="color:#b91c1c;font-weight:700">⚠ เลขซ้ำ</span>' : '';
       const nItems = (j.items || []).filter(i => (i.name || '').trim()).length, cn = String(j.jName || '').trim();
@@ -7266,7 +7270,7 @@ function bahtText(value) {
       '<button class="jc-b" data-act="openlink" type="button" aria-label="เปิดดูหน้าสถานะที่ลูกค้าเห็น" title="เปิดดูหน้าสถานะที่ลูกค้าเห็น"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg><span>เปิดลิงก์</span></button>' +
       '<button class="jc-b del" data-act="del" type="button" aria-label="ยกเลิก"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/></svg><span>ยกเลิก</span></button></div>' : '') +
       (jobOpenIds[j.id] ? jobDetailHTML(j) : '') + '</li>';
-    }).join('') + '</ul><p class="hint" style="margin:10px 2px 0">แตะที่ใบเพื่อดูรายละเอียด ไม่ต้องกดแก้ไข</p>';
+    }).join('') + '</ul>' + (jhCut ? '<p style="text-align:center;margin:12px 0"><button type="button" class="btn small" data-jmore="1">แสดงเพิ่ม (อีก ' + (shown.length - jhLim) + ' ใบ)</button></p>' : '') + '<p class="hint" style="margin:10px 2px 0">แตะที่ใบเพื่อดูรายละเอียด ไม่ต้องกดแก้ไข</p>';
     // วาดใหม่เฉพาะเมื่อหน้าตาเปลี่ยนจริง — กล่อง "ซิงก์แล้ว · อ่านวันนี้" (ตัวเลขเปลี่ยนทุกครั้งที่ข้อมูลเข้า) ไม่นับ แต่อัปเดตกล่องนั้นแทนที่เดิม กันรายการกะพริบ
     const jh = $('jobHistory'), CM = /<details class="cloud-mini">[\s\S]*?<\/details>/, jhKey = jhHtml.replace(CM, '');
     if (soft === true && jh._jhKey === jhKey && jh.firstChild) {
@@ -10354,6 +10358,7 @@ function bahtText(value) {
     const sel = e.target.closest('select.job-status-select'); if (!sel) return;
     updateJobStatus(sel.dataset.id, sel.value);
   };
+  $('jobHistory').addEventListener('click', e => { const m = e.target.closest && e.target.closest('[data-jmore]'); if (!m) return; renderJobHistory._lim = (renderJobHistory._lim || 30) + 40; renderJobHistory(); });
   $('jobHistory').addEventListener('change', jobHistoryChange);
   // ถ้าซิงก์คลาวด์วาดรายการใหม่ระหว่างที่เปิดกล้อง/เลือกไฟล์ ช่องเดิมจะหลุดจากหน้า → change ไม่ถึงตัวดักกลาง รูป/สแกนจะหายเงียบ จึงให้ช่องเรียกเองเมื่อหลุด
   window.bsJobDetachedChange = ev => { try { jobHistoryChange(ev); } catch (e) { toast('อัพไม่สำเร็จ: ' + ((e && e.message) || e)); } };
