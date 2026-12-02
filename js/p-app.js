@@ -146,6 +146,8 @@ function bahtText(value) {
         catch (e) {
           // เต็ม → ล้างของที่สร้างใหม่ได้ก่อน (ไฟล์สำรอง/แคช · รูป data: ก้อนใหญ่ที่ค้างในใบเก่า — รูปจริงอยู่บนคลาวด์/Cloudinary) แล้วลองเขียนอีกครั้ง
           try {
+            if (Date.now() - (store._lastFree || 0) < 60000) throw new Error('cooldown');   // ล้างพื้นที่ได้ไม่เกินนาทีละครั้ง — ไม่งั้นทุกครั้งที่เซฟจะ parse ข้อมูลทั้งก้อนซ้ำจนเครื่องหน่วง
+            store._lastFree = Date.now();
             const big = x => { if (typeof x === 'string') return x.indexOf('data:') === 0 && x.length > 20000; return false; };
             const strip = x => Array.isArray(x) ? x.map(strip).filter(y => !big(y)) : (x && typeof x === 'object' ? Object.keys(x).reduce((o, q) => { if (!big(x[q])) o[q] = strip(x[q]); return o; }, {}) : x);
             Object.keys(localStorage).forEach(q => { if (q.indexOf('bs_tracking_backup_') === 0 || q === 'bs_quota_cache') localStorage.removeItem(q); });
