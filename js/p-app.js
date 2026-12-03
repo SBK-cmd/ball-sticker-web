@@ -224,7 +224,7 @@ function bahtText(value) {
     try {
       const bc = JSON.parse(localStorage.getItem(readsKey() + '_c') || '{}') || {};
       const rows = Object.keys(bc).sort((a, b) => bc[b] - bc[a]).slice(0, 6).map(k => (READ_COL_TH[k] || k) + ' ' + bc[k].toLocaleString());
-      return rows.length ? rows.join(' · ') : '';
+      return 'แคชในเครื่อง: ' + (window.__fsPersist || '?') + (rows.length ? ' · ' + rows.join(' · ') : '');
     } catch (e) { return ''; }
   }
   function readsToday() { try { return +localStorage.getItem(readsKey()) || 0; } catch (e) { return 0; } }

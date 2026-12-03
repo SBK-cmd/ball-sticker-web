@@ -19,7 +19,7 @@
       authDb = firebase.firestore(fbApp);
       // เก็บข้อมูลคลาวด์ไว้ในเครื่อง (IndexedDB) — เปิดแอปใหม่จะแสดงจากเครื่องทันที และถ้ากลับมาภายใน ~30 นาที
       // Firestore จะส่งมาเฉพาะรายการที่เปลี่ยน ไม่ต้องอ่านทั้งคอลเลกชันใหม่ (ประหยัดโควตาอ่านฟรี 50K/วัน)
-      try { authDb.enablePersistence({synchronizeTabs: true}).catch(function (e) { console.warn('firestore persistence off', e && e.code); }); } catch (e) {}
+      try { window.__fsPersist = 'รอ'; authDb.enablePersistence({synchronizeTabs: true}).then(function () { window.__fsPersist = 'เปิด'; }).catch(function (e) { window.__fsPersist = 'ปิด (' + ((e && e.code) || 'error') + ')'; console.warn('firestore persistence off', e && e.code); }); } catch (e) { window.__fsPersist = 'ปิด (throw)'; }
       // เข้าสู่ระบบ Firebase แบบไม่ระบุตัวตน (anonymous) ก่อนอ่าน/เขียนข้อมูล — จำเป็นสำหรับกฎความปลอดภัยที่ต้องล็อกอินก่อน
       // ใช้ promise กลางตัวเดียว (window.__bsAuthReady) ให้สคริปต์ส่วนซิงก์ข้อมูลอื่นๆ ในหน้านี้รอได้ด้วย
       if (!window.__bsAuthReady) {
