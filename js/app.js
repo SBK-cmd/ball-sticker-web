@@ -444,7 +444,9 @@ function bahtText(value) {
           return o;
         });
       }
-      cloudDb.collection('publicJobs').doc(String(rec.trackToken)).set(doc).catch(e => console.error('publicJobs save error', e));
+      // เครื่องที่ไม่มีสิทธิ์ราคาส่ง (พนักงาน) คำนวณยอดค้างไม่ได้ → ห้ามเขียนทับทั้งก้อน ไม่งั้นยอดค้าง/QR (pay) ที่เครื่องเจ้าของเขียนไว้หายทุกครั้งที่พนักงานเปิดแอป (สาเหตุหน้าลูกค้าขึ้น "ชำระครบแล้ว")
+      const keepPay = isJbs && !can('wholesale');
+      cloudDb.collection('publicJobs').doc(String(rec.trackToken)).set(doc, keepPay ? {merge: true} : undefined).catch(e => console.error('publicJobs save error', e));
       if (isJbs && !(opts && opts.noSib)) refreshSiblingMirrors(rec);
     } catch (e) { console.error('publicJobs mirror', e); }
   }
@@ -5581,7 +5583,7 @@ function bahtText(value) {
     clearTimeout(owedTimer);
     owedTimer = setTimeout(() => {
       try {
-        if (!cloudDb) return;
+        if (!cloudDb || !can('wholesale')) return;   // เครื่องที่ไม่มีสิทธิ์ราคาส่งไม่ต้องเขียนยอดค้างขึ้นหน้าลูกค้า (เห็นยอดไม่ครบ → เขียนทับของจริง)
         const gs = owedGroups(), byName = {}; gs.forEach(x => { byName[x.name] = x; });
         store.get('bs_jobs', []).filter(j => j.trackToken && /^JBS/i.test(String(j.no || '').trim())).forEach(j => {
           const ow = byName[String(j.jName || '').trim() || 'ไม่ระบุชื่อ'];
