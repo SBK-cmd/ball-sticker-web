@@ -224,14 +224,15 @@ function bahtText(value) {
     try {
       const bc = JSON.parse(localStorage.getItem(readsKey() + '_c') || '{}') || {};
       const rows = Object.keys(bc).sort((a, b) => bc[b] - bc[a]).slice(0, 6).map(k => (READ_COL_TH[k] || k) + ' ' + bc[k].toLocaleString());
-      return rows.length ? rows.join(' · ') : '';
+      return 'แคชในเครื่อง: ' + (window.__fsPersist || '?') + (rows.length ? ' · ' + rows.join(' · ') : '');
     } catch (e) { return ''; }
   }
   function readsToday() { try { return +localStorage.getItem(readsKey()) || 0; } catch (e) { return 0; } }
   window.bsReads = () => ({today: readsToday(), session: Object.assign({}, readsByCol)});
-  function watchCloud(col, key, onChange) {
+  const renderQ = new Map();
+  function watchCloud(col, key, onChange, qf) {   // qf (ไม่บังคับ) = ฟังก์ชันจำกัดคำถาม เช่น ล่าสุด N รายการ
     if (!cloudDb) return;
-    cloudDb.collection(col).onSnapshot({includeMetadataChanges: false}, snap => {
+    (qf ? qf(cloudDb.collection(col)) : cloudDb.collection(col)).onSnapshot({includeMetadataChanges: false}, snap => {
       countReads(col, snap);
       // ถ้าเอกสารจากคลาวด์ยังไม่มีรูป (เพราะกำลังอัปโหลดขึ้น Cloudinary อยู่เบื้องหลัง) แต่เครื่องนี้มีรูปอยู่แล้ว ให้ใช้รูปเดิมไปก่อน
       // กันไม่ให้รูปกะพริบหายระหว่างรอสักครู่ที่รูปกำลังอัปโหลด
@@ -261,7 +262,11 @@ function bahtText(value) {
       store.set(key, list);
       cloudStatus = 'on';
       if (col === 'tracking') autoMergeTrackingOnce();
-      onChange();
+      renderQ.set(col, onChange);   // รวมการวาดหน้าใหม่: ตอนรีเฟรชคลาวด์ส่งข้อมูล ~14 ชุดรัวๆ เดิมวาดทุกหน้าใหม่ทีละชุดจนหน่วง → รอ 150ms แล้ววาดชุดละครั้ง เว้นช่วงให้จอตอบสนอง
+      if (!renderQ.t) renderQ.t = setTimeout(() => {
+        const fns = Array.from(renderQ.values()); renderQ.clear(); renderQ.t = 0;
+        fns.forEach((fn, i) => setTimeout(() => { try { fn(); } catch (e) { console.error(e); } }, i * 30));
+      }, 150);
     }, err => { console.error(col + ' sync error', err); cloudStatus = 'error'; onChange(); });
   }
   // รวมรายการพัสดุที่ "เลขพัสดุและชื่อลูกค้าตรงกัน" ให้เหลือแถวเดียว (ทำครั้งเดียวต่อเบราว์เซอร์ หลังข้อมูลจากคลาวด์โหลดเสร็จ)
@@ -945,7 +950,6 @@ function bahtText(value) {
   function watchBankOut() {
     if (!cloudDb || !canBank) return;
     cloudDb.collection('bankOut').orderBy('createdAt', 'desc').limit(300).onSnapshot(snap => { countReads('bankOut', snap);
-      countReads('bankOut', snap);
       const list = [];
       snap.forEach(d => list.push(Object.assign({id: d.id}, d.data())));
       store.set('bs_bank_out', list);
@@ -955,7 +959,6 @@ function bahtText(value) {
   function watchBankIn() {
     if (!cloudDb || !canBank) return;
     cloudDb.collection('bankIn').orderBy('createdAt', 'desc').limit(300).onSnapshot(snap => { countReads('bankIn', snap);
-      countReads('bankIn', snap);
       const list = [];
       snap.forEach(d => list.push(Object.assign({id: d.id}, d.data())));
       store.set('bs_bank_in', list);
@@ -6613,7 +6616,10 @@ function bahtText(value) {
     if (!shown.length) { $('trackHistory').innerHTML = '<p class="empty">ไม่พบรายการที่ค้นหา</p>'; return; }
     let ishipSyncWhen = '';
     try { const at = +localStorage.getItem(ISHIP_SYNC_KEY) || 0; if (at) ishipSyncWhen = bankInWhen({createdAt: at}, true); } catch (e) {}
-    $('trackHistory').innerHTML = '<ul>' + shown.map(t => {
+    // วาดทีละ 30 รายการ (เดิมวาดทุกรายการ ~1,000 ใบ = 75,000 องค์ประกอบ + ฟังสถานะสดทุกเลข → หน่วงทั้งแอป) · กด "แสดงเพิ่ม" ต่อได้
+    const thKey = q + '|' + senderFilter; if (renderTrackingHistory._k !== thKey) { renderTrackingHistory._k = thKey; renderTrackingHistory._lim = 30; }
+    const thLim = renderTrackingHistory._lim || 30, thCut = shown.length > thLim, thShown = shown.slice(0, thLim);
+    $('trackHistory').innerHTML = '<ul>' + thShown.map(t => {
       const st = t.status || 'transit';
       const cls = (TRACK_STATUS[st] || TRACK_STATUS.transit).cls;
       const live = cloudDb ? liveTrackCache[t.code] : undefined;
@@ -6655,12 +6661,13 @@ function bahtText(value) {
       '<button class="jc-b sq" data-act="use" type="button" aria-label="เปิดดู"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.500 6.500l4 4"/></svg></button>' +
       '<button class="jc-b sq del" data-act="del" type="button" aria-label="ลบ"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>' +
       '</li>';
-    }).join('') + '</ul>';
+    }).join('') + '</ul>' + (thCut ? '<p style="text-align:center;margin:12px 0"><button type="button" class="btn small" data-tmore="1">แสดงเพิ่ม (อีก ' + (shown.length - thLim) + ' รายการ)</button></p>' : '');
     if (cloudDb && trackLiveOn) {
-      shown.forEach(t => subscribeLiveTracking(t.code)); // เปิดฟังสถานะแบบเรียลไทม์ไว้ทุกรายการที่แสดงอยู่
+      thShown.forEach(t => subscribeLiveTracking(t.code)); // เปิดฟังสถานะแบบเรียลไทม์เฉพาะรายการที่วาดอยู่
     }
   }
   $('trackHistory').addEventListener('click', e => {
+    if (e.target.closest && e.target.closest('[data-tmore]')) { renderTrackingHistory._lim = (renderTrackingHistory._lim || 30) + 40; renderTrackingHistory(); return; }
     const bz = e.target.closest('img.trk-box');
     if (bz) { const z = document.createElement('div'); z.className = 'job-zoom'; z.innerHTML = '<img alt="รูปกล่อง">'; z.firstChild.src = bz.src; z.addEventListener('click', () => z.remove()); document.body.appendChild(z); return; }
     const refreshBtn = e.target.closest('button[data-refresh]');
@@ -11877,7 +11884,7 @@ function bahtText(value) {
     if (cloudDb) {
       const MIGRATE_KEY = 'bs_tracking_cloud_migrated_v1';
       const already = store.get(MIGRATE_KEY, false);
-      const startTrackingSync = () => watchCloud('tracking', 'bs_tracking', () => { renderTrackingHistory(); try { renderJobHistory(true); } catch (e) {} });
+      const startTrackingSync = () => watchCloud('tracking', 'bs_tracking', () => { renderTrackingHistory(); try { renderJobHistory(true); } catch (e) {} }, c => c.orderBy(firebase.firestore.FieldPath.documentId(), 'desc').limit(600));   // เฉพาะ 600 รายการล่าสุด (รหัส t+เวลา เรียงตามเวลา) — เดิมอ่านทั้งคอลเลกชัน
       if (already) {
         startTrackingSync();
       } else {
