@@ -11133,7 +11133,10 @@ function bahtText(value) {
     if (!shown.length) { $('trackHistory').innerHTML = '<p class="empty">ไม่พบรายการที่ค้นหา</p>'; return; }
     let ishipSyncWhen = '';
     try { const at = +localStorage.getItem(ISHIP_SYNC_KEY) || 0; if (at) ishipSyncWhen = bankInWhen({createdAt: at}, true); } catch (e) {}
-    $('trackHistory').innerHTML = '<ul>' + shown.map(t => {
+    // วาดทีละ 30 รายการ (เดิมวาดทุกรายการ ~1,000 ใบ = 75,000 องค์ประกอบ + ฟังสถานะสดทุกเลข → หน่วงทั้งแอป) · กด "แสดงเพิ่ม" ต่อได้
+    const thKey = q + '|' + senderFilter; if (renderTrackingHistory._k !== thKey) { renderTrackingHistory._k = thKey; renderTrackingHistory._lim = 30; }
+    const thLim = renderTrackingHistory._lim || 30, thCut = shown.length > thLim, thShown = shown.slice(0, thLim);
+    $('trackHistory').innerHTML = '<ul>' + thShown.map(t => {
       const st = t.status || 'transit';
       const cls = (TRACK_STATUS[st] || TRACK_STATUS.transit).cls;
       const live = cloudDb ? liveTrackCache[t.code] : undefined;
@@ -11175,12 +11178,13 @@ function bahtText(value) {
       '<button class="jc-b sq" data-act="use" type="button" aria-label="เปิดดู"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.500 6.500l4 4"/></svg></button>' +
       '<button class="jc-b sq del" data-act="del" type="button" aria-label="ลบ"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>' +
       '</li>';
-    }).join('') + '</ul>';
+    }).join('') + '</ul>' + (thCut ? '<p style="text-align:center;margin:12px 0"><button type="button" class="btn small" data-tmore="1">แสดงเพิ่ม (อีก ' + (shown.length - thLim) + ' รายการ)</button></p>' : '');
     if (cloudDb && trackLiveOn) {
-      shown.forEach(t => subscribeLiveTracking(t.code)); // เปิดฟังสถานะแบบเรียลไทม์ไว้ทุกรายการที่แสดงอยู่
+      thShown.forEach(t => subscribeLiveTracking(t.code)); // เปิดฟังสถานะแบบเรียลไทม์เฉพาะรายการที่วาดอยู่
     }
   }
   $('trackHistory').addEventListener('click', e => {
+    if (e.target.closest && e.target.closest('[data-tmore]')) { renderTrackingHistory._lim = (renderTrackingHistory._lim || 30) + 40; renderTrackingHistory(); return; }
     const bz = e.target.closest('img.trk-box');
     if (bz) { const z = document.createElement('div'); z.className = 'job-zoom'; z.innerHTML = '<img alt="รูปกล่อง">'; z.firstChild.src = bz.src; z.addEventListener('click', () => z.remove()); document.body.appendChild(z); return; }
     const refreshBtn = e.target.closest('button[data-refresh]');
