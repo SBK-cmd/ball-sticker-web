@@ -229,6 +229,7 @@ function bahtText(value) {
   }
   function readsToday() { try { return +localStorage.getItem(readsKey()) || 0; } catch (e) { return 0; } }
   window.bsReads = () => ({today: readsToday(), session: Object.assign({}, readsByCol)});
+  const renderQ = new Map();
   function watchCloud(col, key, onChange) {
     if (!cloudDb) return;
     cloudDb.collection(col).onSnapshot({includeMetadataChanges: false}, snap => {
@@ -261,7 +262,11 @@ function bahtText(value) {
       store.set(key, list);
       cloudStatus = 'on';
       if (col === 'tracking') autoMergeTrackingOnce();
-      onChange();
+      renderQ.set(col, onChange);   // รวมการวาดหน้าใหม่: ตอนรีเฟรชคลาวด์ส่งข้อมูล ~14 ชุดรัวๆ เดิมวาดทุกหน้าใหม่ทีละชุดจนหน่วง → รอ 150ms แล้ววาดชุดละครั้ง เว้นช่วงให้จอตอบสนอง
+      if (!renderQ.t) renderQ.t = setTimeout(() => {
+        const fns = Array.from(renderQ.values()); renderQ.clear(); renderQ.t = 0;
+        fns.forEach((fn, i) => setTimeout(() => { try { fn(); } catch (e) { console.error(e); } }, i * 30));
+      }, 150);
     }, err => { console.error(col + ' sync error', err); cloudStatus = 'error'; onChange(); });
   }
   // รวมรายการพัสดุที่ "เลขพัสดุและชื่อลูกค้าตรงกัน" ให้เหลือแถวเดียว (ทำครั้งเดียวต่อเบราว์เซอร์ หลังข้อมูลจากคลาวด์โหลดเสร็จ)
