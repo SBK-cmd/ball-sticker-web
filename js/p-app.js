@@ -5482,6 +5482,14 @@ function bahtText(value) {
           const ds = g.docs.filter(d => d.total > 0 && !taken.has(d.id) && (!d.date || (b.createdAt || 0) >= new Date(d.date + 'T00:00:00').getTime() - 86400000));
           ds.forEach(d => { if (Math.abs(d.total - amt) < 0.005) cands.push({g, docs: [d]}); });
           if (ds.length > 1 && Math.abs(ds.reduce((t, d) => t + d.total, 0) - amt) < 0.005) cands.push({g, docs: ds});
+          // ลูกค้าติ๊กจ่ายบางใบจากหน้าติดตาม (เช่น 4 จาก 6 ใบ) → หาชุดใบของร้านเดียวกันที่รวมแล้วได้ยอดเป๊ะ (ถึงสตางค์) · ถ้ามีทางเดียวทั้งระบบถึงตัด ไม่งั้นปล่อยไว้ไม่เดา
+          if (ds.length > 2 && ds.length <= 14) {
+            for (let m = 3; m < (1 << ds.length); m++) {
+              if ((m & (m - 1)) === 0) continue;   // ใบเดียวจัดการไปแล้วข้างบน
+              let t = 0, n = 0; for (let k = 0; k < ds.length; k++) if (m & (1 << k)) { t += ds[k].total; n++; }
+              if (n < ds.length && Math.abs(t - amt) < 0.005) cands.push({g, docs: ds.filter((_, k) => m & (1 << k))});
+            }
+          }
         });
         const uniq = []; cands.forEach(c => { if (!uniq.some(u => u.g === c.g && u.docs.length === c.docs.length && u.docs.every((d, k) => d.id === c.docs[k].id))) uniq.push(c); });
         if (uniq.length !== 1) return;   // ตรงหลายแบบ/หลายร้าน → ไม่ตัดเอง
