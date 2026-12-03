@@ -5477,20 +5477,38 @@ function bahtText(value) {
       ins.forEach(b => {
         const amt = num(b.amount);
         if (ins.filter(x => Math.abs(num(x.amount) - amt) < 0.005).length !== 1) return;   // เงินเข้ายอดเท่ากันหลายก้อน → ไม่แน่ใจ
-        const cands = [];
+        const cands = [], ucands = [];
         owedGroups().forEach(g => {
           const ds = g.docs.filter(d => d.total > 0 && !taken.has(d.id) && (!d.date || (b.createdAt || 0) >= new Date(d.date + 'T00:00:00').getTime() - 86400000));
           ds.forEach(d => { if (Math.abs(d.total - amt) < 0.005) cands.push({g, docs: [d]}); });
           if (ds.length > 1 && Math.abs(ds.reduce((t, d) => t + d.total, 0) - amt) < 0.005) cands.push({g, docs: ds});
-          // ลูกค้าติ๊กจ่ายบางใบจากหน้าติดตาม (เช่น 4 จาก 6 ใบ) → หาชุดใบของร้านเดียวกันที่รวมแล้วได้ยอดเป๊ะ (ถึงสตางค์) · ถ้ามีทางเดียวทั้งระบบถึงตัด ไม่งั้นปล่อยไว้ไม่เดา
-          if (ds.length > 2 && ds.length <= 14) {
-            for (let m = 3; m < (1 << ds.length); m++) {
-              if ((m & (m - 1)) === 0) continue;   // ใบเดียวจัดการไปแล้วข้างบน
-              let t = 0, n = 0; for (let k = 0; k < ds.length; k++) if (m & (1 << k)) { t += ds[k].total; n++; }
-              if (n < ds.length && Math.abs(t - amt) < 0.005) cands.push({g, docs: ds.filter((_, k) => m & (1 << k))});
+          // ลูกค้าติ๊กจ่ายเป็นรายงานจากหน้าติดตาม (ยอดค้างจริงอยู่ในใบราคาส่งรวมหลายงาน) → หน่วยคือ "งาน" ไม่ใช่ใบราคาส่ง
+          // ยอดงาน = รายการของงานนั้นที่ยังไม่จ่าย − ที่จ่ายบางส่วนไปแล้ว (payLog) · ถ้ามีส่วนลดท้ายบิลไม่ใช้วิธีนี้ (ยอดไม่ตรงหน้าลูกค้า)
+          const wsAll = store.get('bs_wholesale', []);
+          if (!ds.some(d => d.k === 'wholesale' && num((wsAll.find(w => w.id === d.id) || {}).discount) > 0)) {
+            const um = new Map();
+            ds.forEach(d => {
+              if (d.k === 'jobs') { um.set(String(d.no || '').trim(), round2((um.get(String(d.no || '').trim()) || 0) + d.total)); return; }
+              if (d.k !== 'wholesale') return;
+              (d.items || []).forEach(it => { const key = String(it.j || '').trim(); um.set(key, round2((um.get(key) || 0) + num(it.q) * num(it.p))); });
+            });
+            const us = []; um.forEach((t, key) => { const tt = round2(t - (key ? jobPartOf(key) : 0)); if (tt > 0 && !taken.has('u:' + g.name + '|' + key)) us.push({key, total: tt}); });
+            if (us.length && us.length <= 14) {
+              for (let m = 1; m < (1 << us.length); m++) {
+                let t = 0; for (let k = 0; k < us.length; k++) if (m & (1 << k)) t += us[k].total;
+                if (Math.abs(t - amt) < 0.011) ucands.push({g, units: us.filter((_, k) => m & (1 << k))});
+              }
             }
           }
         });
+        if (!cands.length && ucands.length === 1) {   // ไม่ตรงทั้งใบ/ทั้งร้าน → ลองระดับรายงาน (ต้องมีคำตอบเดียวทั้งระบบ)
+          const u = ucands[0], keys = u.units.map(x => x.key), label = keys.filter(Boolean).join(', ') || u.g.name;
+          u.units.forEach(x => taken.add('u:' + u.g.name + '|' + x.key));
+          markJobsPaid(u.g.name, keys);
+          flagBankInOwed(b.id, label);
+          msgs.push(u.g.name + ' ' + money(amt) + ' บาท (' + label + ')');
+          return;
+        }
         const uniq = []; cands.forEach(c => { if (!uniq.some(u => u.g === c.g && u.docs.length === c.docs.length && u.docs.every((d, k) => d.id === c.docs[k].id))) uniq.push(c); });
         if (uniq.length !== 1) return;   // ตรงหลายแบบ/หลายร้าน → ไม่ตัดเอง
         const hit = uniq[0].docs, g = uniq[0].g;
