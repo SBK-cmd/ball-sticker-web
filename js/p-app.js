@@ -10060,6 +10060,103 @@ function bahtText(value) {
     setTimeout(() => $('bkAmt').focus(), 30);
   }
   $('bankAddBtn').addEventListener('click', () => openBankAdd($('bankAddForm').hidden));
+  /* ---------- นำเข้าจาก SMS (วางข้อความ) : ใช้ตอนตัวส่งต่อ SMS หยุดทำงานแล้วมีรายการค้าง ---------- */
+  // แยกบรรทัด SMS กสิกร: "08/12/69 17:06 บช X-7014 เงินเข้า 4,500.00 คงเหลือ 21,660.21 บ." (ปี พ.ศ. 2 หลัก)
+  function parseBankSms(text) {
+    const rows = [], skipped = [];
+    String(text || '').split(/\r?\n/).forEach(line => {
+      const t = line.trim(); if (!t) return;
+      const m = t.match(/(\d{2})\/(\d{2})\/(\d{2})\s+(\d{1,2}):(\d{2})\s+(หักบช|บช)\s+X-(\d{3,4})\s+(.+?)\s+([\d,]+\.\d{2})\s+คงเหลือ\s+([\d,]+\.\d{2})/);
+      if (!m) { skipped.push(t); return; }
+      const d = m[8], isIn = m[6] === 'บช' && /เงินเข้า|รับโอน/.test(d);
+      const when = new Date(2500 + (+m[3]) - 543, (+m[2]) - 1, +m[1], +m[4], +m[5]).getTime();
+      const party = ((isIn ? d.match(/จาก\s*(X-\d+)/) : d.match(/(?:พร้อมเพย์|Wallet)\s*(X-\d+)/i)) || [])[1] || '';
+      rows.push({raw: t, tail: m[7], when, smsTime: m[1] + '/' + m[2] + '/' + m[3] + ' ' + pad2(+m[4]) + ':' + m[5], dir: isIn ? 'in' : 'out',
+        amount: Math.round(num(m[9].replace(/,/g, '')) * 100) / 100, balance: num(m[10].replace(/,/g, '')), party});
+    });
+    rows.sort((a, b) => a.when - b.when);
+    return {rows, skipped};
+  }
+  // เทียบกับรายการที่มีอยู่: dup = วันเวลา+ยอดตรงเป๊ะ · maybe = ยอด/ทิศทาง/วันเดียวกับรายการที่เพิ่มเอง · new = ยังไม่มี
+  function bankSmsStatus(rows, account) {
+    const ex = {in: (store.get('bs_bank_in', []) || []).filter(x => x && x.account === account), out: (store.get('bs_bank_out', []) || []).filter(x => x && x.account === account)};
+    const used = new Set();
+    rows.forEach(r => {   // รอบ 1: วันเวลา+ยอดตรงเป๊ะ
+      const hit = ex[r.dir].find(x => !used.has(x.id) && x.smsTime === r.smsTime && Math.abs(num(x.amount) - r.amount) < 0.005);
+      r.status = 'new'; if (hit) { used.add(hit.id); r.status = 'dup'; }
+    });
+    rows.forEach(r => {   // รอบ 2: ยอด+ทิศทาง+วันเดียวกับรายการที่เพิ่มเอง
+      if (r.status !== 'new') return;
+      const day = localISO(new Date(r.when));
+      const hit = ex[r.dir].find(x => !used.has(x.id) && x.source === 'manual' && Math.abs(num(x.amount) - r.amount) < 0.005 && localISO(new Date(bankTs(x))) === day);
+      if (hit) { used.add(hit.id); r.status = 'maybe'; }
+    });
+    return rows;
+  }
+  let bpRows = [];
+  $('bpAcc').innerHTML = VISIBLE_ACCOUNTS.map(a => '<option value="' + esc(a) + '">บัญชี' + esc(a) + '</option>').join('');
+  const bpFail = m => { const e = $('bpErr'); e.textContent = m; e.hidden = !m; };
+  function openBankPaste(open) {
+    $('bankPasteBox').hidden = !open;
+    $('bankPasteBtn').setAttribute('aria-expanded', String(open));
+    $('bankPasteBtn').textContent = open ? 'ปิดฟอร์มนำเข้า' : 'นำเข้าจาก SMS';
+    if (!open) return;
+    if (VISIBLE_ACCOUNTS.indexOf('วันทิม') >= 0 && bankAccTab === 'วันทิม') $('bpAcc').value = 'วันทิม';
+    else if (bankAccTab !== 'all') $('bpAcc').value = bankAccTab;
+    $('bpText').value = ''; $('bpPrev').innerHTML = ''; $('bpGo').disabled = true; bpRows = []; bpFail('');
+    setTimeout(() => $('bpText').focus(), 30);
+  }
+  $('bankPasteBtn').addEventListener('click', () => openBankPaste($('bankPasteBox').hidden));
+  $('bpCancel').addEventListener('click', () => openBankPaste(false));
+  $('bpText').addEventListener('input', () => { $('bpGo').disabled = true; bpRows = []; $('bpPrev').innerHTML = ''; bpFail(''); });
+  $('bpCheck').addEventListener('click', () => {
+    if (!canBank) return;
+    const {rows, skipped} = parseBankSms($('bpText').value);
+    bpFail('');
+    if (!rows.length) { $('bpPrev').innerHTML = ''; return bpFail('ไม่พบรายการ SMS ที่อ่านได้ — ต้องมีวันที่ เลขบัญชี จำนวนเงิน และคำว่า "คงเหลือ"'); }
+    const acc = $('bpAcc').value;
+    bpRows = bankSmsStatus(rows, acc);
+    const tails = Array.from(new Set(rows.map(r => r.tail)));
+    const cnt = {new: 0, dup: 0, maybe: 0}; bpRows.forEach(r => cnt[r.status]++);
+    const ST = {new: 'ใหม่', dup: 'มีแล้ว (ข้าม)', maybe: 'น่าจะซ้ำกับที่เพิ่มเอง'};
+    $('bpPrev').innerHTML =
+      '<p class="hint">เลขท้ายบัญชีใน SMS: ' + esc(tails.map(t => 'X-' + t).join(', ')) + ' · ลงเข้า <b>บัญชี' + esc(acc) + '</b> — ตรวจให้ตรงก่อนลง</p>' +
+      '<div style="overflow-x:auto"><table class="mn-tbl"><thead><tr><th></th><th>วันเวลา</th><th>ประเภท</th><th class="r">จำนวน</th><th class="r">คงเหลือ</th><th>สถานะ</th></tr></thead><tbody>' +
+      bpRows.map((r, i) => '<tr><td><input type="checkbox" data-bpi="' + i + '"' + (r.status === 'new' ? ' checked' : '') + ' aria-label="เลือกรายการ ' + esc(r.smsTime) + '"></td><td>' + esc(r.smsTime) + '</td><td>' + (r.dir === 'in' ? 'เงินเข้า' : 'เงินออก') + (r.party ? ' <small>' + esc(r.party) + '</small>' : '') + '</td><td class="r ' + (r.dir === 'in' ? 'pos' : 'neg') + '">' + (r.dir === 'in' ? '+' : '-') + money(r.amount) + '</td><td class="r">' + money(r.balance) + '</td><td>' + ST[r.status] + '</td></tr>').join('') +
+      '</tbody></table></div>' +
+      '<p class="hint">ใหม่ ' + cnt.new + ' · มีแล้ว ' + cnt.dup + ' · น่าจะซ้ำ ' + cnt.maybe + (skipped.length ? ' · ข้ามบรรทัดที่ไม่ใช่รายการบัญชี ' + skipped.length : '') + '. ยอดคงเหลือจะตั้งตามบรรทัดล่าสุด (' + money(bpRows[bpRows.length - 1].balance) + ' บาท) ถ้าใหม่กว่ายอดที่แอปมี · รายการที่ลงจะไม่จับคู่ใบงาน/ตัดบิลอัตโนมัติ ให้ผูกเองทีหลัง</p>';
+    $('bpGo').disabled = false;
+  });
+  $('bpGo').addEventListener('click', () => {
+    if (!canBank || !bpRows.length) return;
+    const acc = $('bpAcc').value;
+    const sel = Array.from($('bpPrev').querySelectorAll('input[data-bpi]:checked')).map(i => bpRows[+i.dataset.bpi]);
+    const last = bpRows[bpRows.length - 1];
+    let addIn = 0, addOut = 0;
+    const newIn = [], newOut = [];
+    sel.forEach(r => {
+      const id = (r.dir === 'in' ? 'bis' : 'bos') + r.when + Math.random().toString(36).slice(2, 6);
+      const base = {id, account: acc, amount: r.amount, smsTime: r.smsTime, text: r.raw.slice(0, 200), source: 'sms-paste', addedBy: currentUser ? (currentUser.name || currentUser.username) : '', createdAt: r.when};
+      if (r.dir === 'in') newIn.push(Object.assign(base, {from: r.party})); else newOut.push(Object.assign(base, {kind: 'เงินออก', to: r.party}));
+    });
+    if (newIn.length) {
+      store.set('bs_bank_in', newIn.concat(store.get('bs_bank_in', []) || [])); newIn.forEach(x => cloudSave('bankIn', x)); addIn = newIn.length;
+      try { const seen = +localStorage.getItem(BANKIN_SEEN) || 0, mx = Math.max.apply(null, newIn.map(x => x.createdAt)); if (mx > seen) localStorage.setItem(BANKIN_SEEN, String(mx)); } catch (e) {}
+    }
+    if (newOut.length) { store.set('bs_bank_out', newOut.concat(store.get('bs_bank_out', []) || [])); newOut.forEach(x => cloudSave('bankOut', x)); addOut = newOut.length; }
+    let balMsg = '';
+    const cur = bankBalOf(acc);
+    if (BANK_BAL_KEY[acc] && (!cur || (cur.updatedAt || 0) <= last.when)) {
+      const b = {id: BANK_BAL_KEY[acc], account: acc, balance: last.balance, smsTime: last.smsTime, updatedAt: last.when, source: 'sms-paste'};
+      store.set('bs_bank_balance', (store.get('bs_bank_balance', []) || []).filter(x => x.account !== acc).concat([b]));
+      cloudSave('bankBalance', b);
+      balMsg = ' · ตั้งยอดคงเหลือ ' + money(last.balance) + ' แล้ว';
+    } else balMsg = ' · ยอดคงเหลือในแอปใหม่กว่า เลยไม่เปลี่ยน';
+    openBankPaste(false);
+    renderBankIn(); renderJobBankInPick(); renderBell(false);
+    toast('นำเข้า เงินเข้า ' + addIn + ' · เงินออก ' + addOut + ' รายการ' + balMsg);
+  });
+
   $('bkCancel').addEventListener('click', () => openBankAdd(false));
   document.querySelectorAll('input[name="bkDir"]').forEach(r => r.addEventListener('change', paintBkDir));
   $('bankAddForm').addEventListener('input', () => { $('bkErr').hidden = true; });

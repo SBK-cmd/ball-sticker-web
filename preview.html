@@ -3606,6 +3606,7 @@ body.jm-open .fab-newjob{display:none!important}
             <button type="button" data-bk="out" aria-pressed="false">เงินออก</button>
           </div>
           <button type="button" class="btn small" id="bankAddBtn" aria-expanded="false">+ เพิ่มรายการเอง</button>
+          <button type="button" class="btn small" id="bankPasteBtn" aria-expanded="false">นำเข้าจาก SMS</button>
         </div>
         <form class="fields bk-add" id="bankAddForm" hidden>
           <div class="bk-add-head"><b>เพิ่มรายการเอง</b><small>ใช้ตอน SMS ไม่เข้า หรือระบบอ่านข้อความผิด — ลบรายการที่ผิดได้จากปุ่ม “ลบ” ท้ายแต่ละรายการ</small></div>
@@ -3628,6 +3629,14 @@ body.jm-open .fab-newjob{display:none!important}
           <p class="lock-err" id="bkErr" hidden></p>
           <div class="row-actions"><button class="btn primary small" type="submit">บันทึกรายการ</button><button class="btn small" type="button" id="bkCancel">ยกเลิก</button></div>
         </form>
+        <div class="fields bk-add" id="bankPasteBox" hidden>
+          <div class="bk-add-head"><b>นำเข้าจาก SMS</b><small>วางข้อความ SMS ธนาคารหลายรายการได้ · ระบบข้ามรายการที่มีอยู่แล้ว ไม่ลงซ้ำ · ดูตัวอย่างก่อนลงจริง</small></div>
+          <label class="f"><span>บัญชี</span><select class="txt" id="bpAcc"></select></label>
+          <label class="f"><span>ข้อความ SMS</span><textarea class="txt" id="bpText" rows="8" placeholder="วางข้อความจาก SMS ที่นี่ (หนึ่งรายการต่อหนึ่งบรรทัด)"></textarea></label>
+          <div id="bpPrev"></div>
+          <p class="lock-err" id="bpErr" hidden></p>
+          <div class="row-actions"><button class="btn small" type="button" id="bpCheck">ตรวจรายการ</button><button class="btn primary small" type="button" id="bpGo" disabled>ลงรายการที่เลือก</button><button class="btn small" type="button" id="bpCancel">ปิด</button></div>
+        </div>
         <div id="bankInList"></div>
         <div class="bankin-foot">
           <button class="btn small" id="bankInNotifyBtn" type="button" data-push-enable>🔔 เปิดแจ้งเตือนเด้งบนมือถือ</button>
@@ -4211,7 +4220,7 @@ body.jm-open .fab-newjob{display:none!important}
   </div>
 </div>
 
-<script>(function(){var ok=true;try{ok=!!localStorage.getItem("bs_session")}catch(e){}var core=["https://www.gstatic.com/firebasejs/10.13.1/firebase-app-compat.js", "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore-compat.js", "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth-compat.js", "js/p-lock.js?v=412a9c7f14"],app="js/p-app.js?v=037554fffb",font="https://fonts.googleapis.com/css2?family=Prompt:wght@500;600;700&family=Sarabun:wght@400;500;600;700;800&family=Noto+Sans+Thai:wght@400;500;600;700&display=optional";if(ok){var h="";core.concat([app]).forEach(function(u){h+='<script defer src="'+u+'"><\/script>'});document.write(h);var l=document.createElement("link");l.rel="stylesheet";l.href=font;document.head.appendChild(l);}else{var st=0,q=[];function go(cb){if(cb)q.push(cb);if(st===2){q.splice(0).forEach(function(f){f()});return}if(st)return;st=1;core.forEach(function(u,i){var e=document.createElement("script");e.src=u;e.async=false;if(i===core.length-1)e.onload=function(){st=2;setTimeout(function(){q.splice(0).forEach(function(f){f()})},0)};document.body.appendChild(e);});}window.bsLockSubmit=function(f){if(st===2)return false;go(function(){f.requestSubmit?f.requestSubmit():f.dispatchEvent(new Event("submit",{cancelable:true}))});return false};["pointerdown","keydown","focusin","touchstart"].forEach(function(t){addEventListener(t,function(){go()},{once:true,passive:true,capture:true})});addEventListener("load",function(){setTimeout(function(){go()},6000)});}})();</script>
+<script>(function(){var ok=true;try{ok=!!localStorage.getItem("bs_session")}catch(e){}var core=["https://www.gstatic.com/firebasejs/10.13.1/firebase-app-compat.js", "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore-compat.js", "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth-compat.js", "js/p-lock.js?v=412a9c7f14"],app="js/p-app.js?v=300b27fe43",font="https://fonts.googleapis.com/css2?family=Prompt:wght@500;600;700&family=Sarabun:wght@400;500;600;700;800&family=Noto+Sans+Thai:wght@400;500;600;700&display=optional";if(ok){var h="";core.concat([app]).forEach(function(u){h+='<script defer src="'+u+'"><\/script>'});document.write(h);var l=document.createElement("link");l.rel="stylesheet";l.href=font;document.head.appendChild(l);}else{var st=0,q=[];function go(cb){if(cb)q.push(cb);if(st===2){q.splice(0).forEach(function(f){f()});return}if(st)return;st=1;core.forEach(function(u,i){var e=document.createElement("script");e.src=u;e.async=false;if(i===core.length-1)e.onload=function(){st=2;setTimeout(function(){q.splice(0).forEach(function(f){f()})},0)};document.body.appendChild(e);});}window.bsLockSubmit=function(f){if(st===2)return false;go(function(){f.requestSubmit?f.requestSubmit():f.dispatchEvent(new Event("submit",{cancelable:true}))});return false};["pointerdown","keydown","focusin","touchstart"].forEach(function(t){addEventListener(t,function(){go()},{once:true,passive:true,capture:true})});addEventListener("load",function(){setTimeout(function(){go()},6000)});}})();</script>
 <datalist id="customerNames"></datalist>
 <datalist id="vendorNames"></datalist>
 </body>
