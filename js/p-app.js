@@ -7901,6 +7901,29 @@ function bahtText(value) {
       return '<div class="wd-ov" style="background:#fff;border:1px solid #e6e6e6;border-radius:14px;padding:12px 14px;margin:0 0 12px"><div style="display:flex;justify-content:space-between;align-items:baseline"><b>ยอดค้างชำระ (เหมือนที่ลูกค้าเห็น)</b><b style="font-size:20px;color:' + (tot > 0 ? '#c2261f' : '#1a7f37') + '">' + (tot > 0 ? money(tot) + ' บาท' : 'ไม่มียอดค้าง') + '</b></div>' + rows + looseHtml + '</div>';
     } catch (e) { return ''; }
   }
+  // ประวัติการรับเงินของร้านราคาส่ง: เงินเข้าธนาคารที่ผูกกับใบงานของร้านนี้ (วัน-เวลา · ยอด · บัญชี · จากเลขบัญชี · ใบงานที่ครอบคลุม) + จ่ายบางส่วน (payLog) + ติ๊กจ่ายเองที่ไม่มีวันที่
+  function whPayReceiptsHTML(g) {
+    const nm = String(g.name || '').trim() || 'ไม่ระบุชื่อ';
+    const jobs = store.get('bs_jobs', []).filter(j => /^JBS/i.test(String(j.no || '').trim()) && (String(j.jName || '').trim() || 'ไม่ระบุชื่อ') === nm);
+    const bank = {}; store.get('bs_bank_in', []).forEach(b => { bank[b.id] = b; });
+    const ev = {}, noBank = [];
+    jobs.forEach(j => {
+      const ids = jobBankIdsOf(j);
+      ids.forEach(id => { const b = bank[id]; if (!b || accHidden(b)) return; const e = ev[id] || (ev[id] = {t: bankTs(b), amt: num(b.amount), acc: b.account || '', from: b.from || '', jobs: []}); e.jobs.push(String(j.no).trim()); });
+      if (!ids.length && j.owedPaid) noBank.push(String(j.no).trim());
+    });
+    const hiddenBi = {}; store.get('bs_bank_in', []).forEach(b => { if (accHidden(b)) hiddenBi[b.id] = 1; });
+    const rows = Object.keys(ev).map(k => ev[k]);
+    const logs = []; jobs.forEach(j => (j.payLog || []).forEach(x => { if (!x.bi || (!ev[x.bi] && !hiddenBi[x.bi])) logs.push({t: x.at || 0, amt: num(x.amt), job: String(j.no).trim()}); }));
+    const all = rows.concat(logs).sort((a, b) => b.t - a.t);
+    if (!rows.length && !logs.length && !noBank.length) return '';
+    const fmt = t => { if (!t) return 'ไม่มีวันที่'; const d = new Date(t), p = n => String(n).padStart(2, '0'); return thDate(d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+    const total = round2(rows.reduce((a, r) => a + r.amt, 0) + logs.reduce((a, r) => a + r.amt, 0));
+    const li = r => '<div class="wd-j"><div class="wd-jm"><b>' + esc(fmt(r.t)) + '</b> <span class="wd-ok">รับเงิน</span><small>' + (r.acc ? 'เข้าบัญชี' + esc(r.acc) : 'จ่ายบางส่วน') + (r.from ? ' · จาก ' + esc(r.from) : '') + ' · ใบงาน ' + esc((r.jobs || [r.job]).join(', ')) + '</small></div><em style="font-style:normal;font-weight:700;white-space:nowrap">' + money(r.amt) + ' บาท</em></div>';
+    return '<details class="wd-bd wd-payrcv" style="margin-top:10px"><summary>ประวัติการรับเงิน · ' + (rows.length + logs.length) + ' ครั้ง · รวม ' + money(total) + ' บาท</summary>' + all.map(li).join('') +
+      (noBank.length ? '<p class="hint" style="margin:8px 0 0">ติ๊กจ่ายเอง ' + noBank.length + ' ใบงาน (ไม่มีเงินเข้าธนาคารผูกไว้ ไม่มีวันที่บันทึก): ' + esc(noBank.sort().join(', ')) + '</p>' : '') +
+      '<p class="hint" style="margin:8px 0 0">นับเฉพาะเงินเข้าที่ผูกกับใบงานของร้านนี้แล้ว เงินที่ยังไม่ผูกจะไม่อยู่ในรายการนี้</p></details>';
+  }
   function whDetailHTML(g) {
     let h = '<div class="wd">';
     const hasJbs = store.get('bs_jobs', []).some(j => /^JBS/i.test(String(j.no || '').trim()) && String(j.jName || '').trim() === String(g.name || '').trim());
@@ -7908,6 +7931,7 @@ function bahtText(value) {
     let cntTxt = ''; try { const og = owedGroups().find(x => x.name === (String(g.name || '').trim() || 'ไม่ระบุชื่อ')), ln = og ? (jobLinesOf(og) || []) : [], inb = new Set(); g.open.forEach(w => (w.items || []).forEach(i => { if (String(i.name || '').trim() && String(i.job || '').trim()) inb.add(String(i.job).trim()); })); const nIn = ln.filter(l => inb.has(l.k)).length; cntTxt = ln.length ? ' · ค้าง ' + ln.length + ' ใบงาน (อยู่ในบิล ' + nIn + ' · ยังไม่เข้าบิล ' + (ln.length - nIn) + ')' : ''; } catch (e) {}
     h += whOverviewHTML(g);
     if (g.open.some(w => (w.items || []).some(i => String(i.name || '').trim()))) h += '<div class="wd-payrow"><span>ติ๊กใบงานที่ลูกค้าจ่ายแล้ว แล้วกดออกใบเสร็จ</span><button class="btn small good" type="button" data-act="paysel">ออกใบเสร็จ ✓</button></div>';
+    h += whPayReceiptsHTML(g);
     h += '<details class="wd-bd" style="margin-top:10px"><summary>เพิ่มเติม · เครื่องมือบิล · งานที่ยังไม่เข้าบิล · ประวัติที่จ่ายแล้ว · ตั้งค่าร้าน</summary>';
     if (!g.open.length) h += '<p class="hint" style="margin:0 0 10px">ไม่มีบิลค้าง งานใหม่ที่คีย์ชื่อร้านนี้จะเปิดบิลใหม่ให้เองและเริ่มนับยอดใหม่</p>';
     g.open.forEach(w => { h += '<div class="wd-bill flat" data-doc="' + esc(w.id) + '"><div class="wd-sum"><span>' + esc(thDate(w.date)) + ' · ' + esc(sumLine(w)) + (w.chargeRef ? ' · อ้างอิงเก็บเงิน ' + esc(w.chargeRef) : '') + '</span></div><div class="wd-btns"><button class="btn small" type="button" data-act="addship">＋ ค่าส่ง</button><button class="btn small" type="button" data-act="open">แก้ไขเต็ม</button><button class="btn small del" type="button" data-act="del">ลบ</button></div></div>'; });
