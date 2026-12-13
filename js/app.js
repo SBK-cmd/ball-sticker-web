@@ -131,6 +131,9 @@ function bahtText(value) {
   const mem = {};
   let storageOK = true;
   try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); } catch (e) { storageOK = false; }
+  // stProduction (ข้อมูลตัดจาก Sign Tools + รูปพรีวิว ~400 KB/ใบ) ไม่เก็บลง localStorage — เก็บในหน่วยความจำ (STP) รับจากคลาวด์ทุกครั้งที่เปิดแอป
+  // เดิมทำให้ bs_jobs บวม 5.7 MB จนพื้นที่เครื่องเต็มและแอปเปิดช้า · อ่านผ่าน cutqParse เท่านั้น · ส่งขึ้นคลาวด์แบบ merge จึงไม่ทำให้ฟิลด์นี้หาย
+  const STP = {};
   const memOnly = {};   // คีย์ที่เขียนลงเครื่องไม่ได้ (พื้นที่เต็ม) — เก็บในหน่วยความจำเฉพาะคีย์นั้น ไม่ทำให้ทั้งแอปหยุดจำ
   let storeWarned = false;
   const store = {
@@ -141,8 +144,14 @@ function bahtText(value) {
     },
     set(k, v) {
       mem[k] = v;
+      let pv = v;
+      if (k === 'bs_jobs' && Array.isArray(v)) {
+        let any = false;
+        v.forEach(j => { if (j && j.stProduction) { STP[j.id] = j.stProduction; any = true; } });
+        if (any) pv = v.map(j => { if (!j || !j.stProduction) return j; const o = Object.assign({}, j); delete o.stProduction; return o; });
+      }
       if (storageOK) {
-        try { localStorage.setItem(k, JSON.stringify(v)); delete memOnly[k]; return true; }
+        try { localStorage.setItem(k, JSON.stringify(pv)); delete memOnly[k]; return true; }
         catch (e) {
           // เต็ม → ล้างของที่สร้างใหม่ได้ก่อน (ไฟล์สำรอง/แคช · รูป data: ก้อนใหญ่ที่ค้างในใบเก่า — รูปจริงอยู่บนคลาวด์/Cloudinary) แล้วลองเขียนอีกครั้ง
           try {
@@ -152,7 +161,7 @@ function bahtText(value) {
             const strip = x => Array.isArray(x) ? x.map(strip).filter(y => !big(y)) : (x && typeof x === 'object' ? Object.keys(x).reduce((o, q) => { if (!big(x[q])) o[q] = strip(x[q]); return o; }, {}) : x);
             Object.keys(localStorage).forEach(q => { if (q.indexOf('bs_tracking_backup_') === 0 || q === 'bs_quota_cache') localStorage.removeItem(q); });
             ['bs_jobs', 'bs_bills', 'bs_wholesale', 'bs_quotes', 'bs_purchases', 'bs_customers'].forEach(q => { if (q === k) return; try { const raw = localStorage.getItem(q); if (raw && raw.indexOf('"data:') >= 0) localStorage.setItem(q, JSON.stringify(strip(JSON.parse(raw)))); } catch (e3) {} });
-            localStorage.setItem(k, JSON.stringify(strip(v))); delete memOnly[k]; return true;
+            localStorage.setItem(k, JSON.stringify(strip(pv))); delete memOnly[k]; return true;
           } catch (e2) {}
           memOnly[k] = 1;
           if (!storeWarned) { storeWarned = true; try { toast('⚠️ พื้นที่เก็บในเครื่องเต็ม — ข้อมูลบางส่วนอยู่แค่ชั่วคราว (ข้อมูลที่ซิงก์คลาวด์แล้วไม่หาย) ลองล้างแคชเบราว์เซอร์หรือแจ้งทีมไอที'); } catch (_) {} }
@@ -259,6 +268,7 @@ function bahtText(value) {
           list.push(loc); setTimeout(() => { try { cloudSave(col, loc); } catch (e) {} }, 800);
         });
       }
+      if (col === 'jobs') list.forEach(r => { if (!r.stProduction) delete STP[r.id]; });   // คลาวด์ลบฟิลด์ตัดแล้ว → ล้างในหน่วยความจำด้วย
       store.set(key, list);
       cloudStatus = 'on';
       if (col === 'tracking') autoMergeTrackingOnce();
@@ -11594,7 +11604,8 @@ function bahtText(value) {
   const CUTQ_TTL = 24 * 3600000, CUTQ_CLAIM_MS = 10 * 60000;
   function cutqParse(j) {
     try {
-      const r = typeof j.stProduction === 'string' ? JSON.parse(j.stProduction) : j.stProduction;
+      const sp = STP[j.id] || j.stProduction;   // STP = รับจากคลาวด์ (ไม่อยู่ใน localStorage) · j.stProduction = ข้อมูลเก่าที่ยังค้างในเครื่อง
+      const r = typeof sp === 'string' ? JSON.parse(sp) : sp;
       return (r && r.v === 1 && Array.isArray(r.files)) ? r : null;
     } catch (e) { return null; }
   }
