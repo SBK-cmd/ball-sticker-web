@@ -1246,10 +1246,26 @@ function bahtText(value) {
     const noteLine = (d, x) => (x.note ? '<small class="bk-note">' + IC_NOTE + esc(x.note) + '</small>' : '') + (canBank ? '<button type="button" class="bk-nbtn" data-bknote="1" data-d="' + d + '" data-id="' + esc(x.id) + '">' + (x.note ? 'แก้โน้ต' : 'เพิ่มโน้ต') + '</button>' : '');
     const noteEdit = (d, x) => bankNoteEdit === x.id ? '<li class="bk-ne"><input type="text" id="bkNoteInput" maxlength="120" value="' + esc(x.note || '') + '" placeholder="โน้ตยอดนี้ เช่น ค่าหมึก / มัดจำ / ลูกค้าโอนเกิน"><button type="button" class="btn small good" data-bknsave="1" data-d="' + d + '" data-id="' + esc(x.id) + '">บันทึก</button><button type="button" class="btn small" data-bkncancel="1">ยกเลิก</button></li>' : '';
     const delBtn = (d, x) => '<button type="button" class="bil-del' + (bankDelArmed === x.id ? ' armed' : '') + '" data-bkdel="' + d + '" data-id="' + esc(x.id) + '">' + (bankDelArmed === x.id ? 'กดอีกครั้งเพื่อลบ' : 'ลบ') + '</button>';
+    // เลขบิล BS ที่ตรงกับเงินเข้า: เทียบ "วันที่ + ยอด" แบบหนึ่งต่อหนึ่ง (เรียงตามเวลา/เลขบิล) — เป็นการเทียบ ไม่ใช่ลิงก์ในข้อมูล · บัญชีที่ไม่ยื่นภาษีไม่เทียบ
+    const billOfBank = (() => {
+      const m = {}, used = {}, iso = t => { const d = new Date(t), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+      const bills = store.get('bs_bills', []).filter(b => b && b.no && b.date && !b.void).slice().sort((p, q) => String(p.no) < String(q.no) ? -1 : 1);
+      list.filter(x => NON_TAX_ACCOUNTS.indexOf(x.account) < 0).slice().sort((p, q) => bankTs(p) - bankTs(q)).forEach(x => {
+        const d = iso(bankTs(x)), amt = round2(num(x.amount));
+        const b = bills.find(y => !used[y.id] && y.date === d && round2(num(y.total)) === amt);
+        if (b) { used[b.id] = 1; m[x.id] = b.no; }
+      });
+      return m;
+    })();
+    const billChip = x => {
+      if (NON_TAX_ACCOUNTS.indexOf(x.account) >= 0) return '';
+      if (billOfBank[x.id]) return ' · <b title="เทียบจากวันที่และยอดเงินที่ตรงกัน">บิล ' + esc(billOfBank[x.id]) + '</b>';
+      return Date.now() - bankTs(x) < 31 * 86400000 ? ' · <span title="ไม่พบบิลที่วันที่และยอดตรงกับเงินเข้านี้">ยังไม่มีบิล</span>' : '';
+    };
     const rowIn = x =>
       '<li><span class="bil-time">' + esc(bankInWhen(x, true)) + '</span>' +
       '<span class="bil-mid"><span>' + tagOf(x) + manTag(x) + '</span>' +
-      '<small>' + (x.matchedJobNo ? 'ใบงาน ' + esc(x.matchedJobNo) : 'ยังไม่ผูกใบงาน') + (x.from ? ' · จาก ' + esc(x.from) : '') + '</small>' + noteLine('in', x) + '</span>' +
+      '<small>' + (x.matchedJobNo ? 'ใบงาน ' + esc(x.matchedJobNo) : 'ยังไม่ผูกใบงาน') + (x.from ? ' · จาก ' + esc(x.from) : '') + billChip(x) + '</small>' + noteLine('in', x) + '</span>' +
       '<span class="bil-amt amt-in">' + money(num(x.amount)) + '</span>' + delBtn('in', x) + '</li>' + noteEdit('in', x);
     const rowOut = x =>
       '<li class="is-out"><span class="bil-time">' + esc(bankInWhen(x, true)) + '</span>' +
