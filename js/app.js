@@ -1246,10 +1246,26 @@ function bahtText(value) {
     const noteLine = (d, x) => (x.note ? '<small class="bk-note">' + IC_NOTE + esc(x.note) + '</small>' : '') + (canBank ? '<button type="button" class="bk-nbtn" data-bknote="1" data-d="' + d + '" data-id="' + esc(x.id) + '">' + (x.note ? 'แก้โน้ต' : 'เพิ่มโน้ต') + '</button>' : '');
     const noteEdit = (d, x) => bankNoteEdit === x.id ? '<li class="bk-ne"><input type="text" id="bkNoteInput" maxlength="120" value="' + esc(x.note || '') + '" placeholder="โน้ตยอดนี้ เช่น ค่าหมึก / มัดจำ / ลูกค้าโอนเกิน"><button type="button" class="btn small good" data-bknsave="1" data-d="' + d + '" data-id="' + esc(x.id) + '">บันทึก</button><button type="button" class="btn small" data-bkncancel="1">ยกเลิก</button></li>' : '';
     const delBtn = (d, x) => '<button type="button" class="bil-del' + (bankDelArmed === x.id ? ' armed' : '') + '" data-bkdel="' + d + '" data-id="' + esc(x.id) + '">' + (bankDelArmed === x.id ? 'กดอีกครั้งเพื่อลบ' : 'ลบ') + '</button>';
+    // เลขบิล BS ที่ตรงกับเงินเข้า: เทียบ "วันที่ + ยอด" แบบหนึ่งต่อหนึ่ง (เรียงตามเวลา/เลขบิล) — เป็นการเทียบ ไม่ใช่ลิงก์ในข้อมูล · บัญชีที่ไม่ยื่นภาษีไม่เทียบ
+    const billOfBank = (() => {
+      const m = {}, used = {}, iso = t => { const d = new Date(t), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+      const bills = store.get('bs_bills', []).filter(b => b && b.no && b.date && !b.void).slice().sort((p, q) => String(p.no) < String(q.no) ? -1 : 1);
+      list.filter(x => NON_TAX_ACCOUNTS.indexOf(x.account) < 0).slice().sort((p, q) => bankTs(p) - bankTs(q)).forEach(x => {
+        const d = iso(bankTs(x)), amt = round2(num(x.amount));
+        const b = bills.find(y => !used[y.id] && y.date === d && round2(num(y.total)) === amt);
+        if (b) { used[b.id] = 1; m[x.id] = b.no; }
+      });
+      return m;
+    })();
+    const billChip = x => {
+      if (NON_TAX_ACCOUNTS.indexOf(x.account) >= 0) return '';
+      if (billOfBank[x.id]) return ' · <b title="เทียบจากวันที่และยอดเงินที่ตรงกัน">บิล ' + esc(billOfBank[x.id]) + '</b>';
+      return Date.now() - bankTs(x) < 31 * 86400000 ? ' · <span title="ไม่พบบิลที่วันที่และยอดตรงกับเงินเข้านี้">ยังไม่มีบิล</span>' : '';
+    };
     const rowIn = x =>
       '<li><span class="bil-time">' + esc(bankInWhen(x, true)) + '</span>' +
       '<span class="bil-mid"><span>' + tagOf(x) + manTag(x) + '</span>' +
-      '<small>' + (x.matchedJobNo ? 'ใบงาน ' + esc(x.matchedJobNo) : 'ยังไม่ผูกใบงาน') + (x.from ? ' · จาก ' + esc(x.from) : '') + '</small>' + noteLine('in', x) + '</span>' +
+      '<small>' + (x.matchedJobNo ? 'ใบงาน ' + esc(x.matchedJobNo) : 'ยังไม่ผูกใบงาน') + (x.from ? ' · จาก ' + esc(x.from) : '') + billChip(x) + '</small>' + noteLine('in', x) + '</span>' +
       '<span class="bil-amt amt-in">' + money(num(x.amount)) + '</span>' + delBtn('in', x) + '</li>' + noteEdit('in', x);
     const rowOut = x =>
       '<li class="is-out"><span class="bil-time">' + esc(bankInWhen(x, true)) + '</span>' +
@@ -4479,7 +4495,7 @@ function bahtText(value) {
   const STMT_DEFAULT_NAME = 'เงินสด';
 
   /* ---- กันนำเข้าซ้ำ: จำ "ลายนิ้วมือ" ของรายการสเตทเม้นแยกจากตัวบิล (ลบ/แก้บิลทีหลังไม่กระทบ) ---- */
-  let stmtShowSeen = false, stmtState = {};
+  let stmtShowSeen = false, stmtState = {}, stmtLegacyNo = {};   // stmtLegacyNo[idx] = เลขบิลเดิมที่จับคู่ได้ (วันที่+ยอด)
   // ลายนิ้วมือ = วันที่|ยอด|ยอดคงเหลือหลังรายการ (ไม่ซ้ำแม้โอนยอดเท่ากันวันเดียวกัน) · ไม่มียอดคงเหลือ = วันที่|ยอด|ลำดับที่ของยอดนั้นในไฟล์
   function stmtRowKey(r, nth) {
     const a = round2(num(r.amount)).toFixed(2);
@@ -4503,14 +4519,16 @@ function bahtText(value) {
     const previewCounters = {};
     // กันซ้ำด้วย "ลายนิ้วมือรายการ" (วันที่|ยอด|ยอดคงเหลือ) ที่จำไว้แยกจากบิล: เคยเปิดบิล / เคยข้าม / บิลเก่าที่ยังไม่มีลายนิ้วมือ (เทียบ วันที่+ยอด ทีละใบ)
     const seen = stmtSeenMap(), nth = {}, legacy = {};
-    store.get('bs_bills', []).filter(b => isStmtBill(b) && !b.stmtKey).forEach(b => { const k = b.date + '|' + round2(num(b.total)); legacy[k] = (legacy[k] || 0) + 1; });
+    // บิลที่ยังไม่มีลายนิ้วมือสเตทเม้น = บิลสเตทเม้นเก่า หรือบิลที่เปิดมือ/ใบกำกับภาษีที่ลูกค้าขอก่อนสเตทเม้นมา → จับคู่ด้วย วันที่ + ยอดรวม (หนึ่งต่อหนึ่ง) กันเปิดซ้ำและไม่กินเลขบิลเพิ่ม
+    store.get('bs_bills', []).filter(b => b && b.date && !b.stmtKey).slice().sort((p, q) => String(p.no) < String(q.no) ? -1 : 1).forEach(b => { const k = b.date + '|' + round2(num(b.total)); (legacy[k] = legacy[k] || []).push(b); });
+    stmtLegacyNo = {};
     stmtState = {};
     let nNew = 0, nBill = 0, nSkip = 0;
     inRows.forEach(r => {
       const k = stmtRowKey(r, nth); r.key = k; stmtRows[r.idx].key = k;
       const lk = r.date + '|' + round2(num(r.amount));
       let st = seen[k] ? seen[k].s : '';
-      if (!st && legacy[lk] > 0) { legacy[lk]--; st = 'legacy'; }
+      if (!st && legacy[lk] && legacy[lk].length) { stmtLegacyNo[r.idx] = legacy[lk].shift().no || ''; st = 'legacy'; }
       stmtState[r.idx] = st;
       if (!st) nNew++; else if (st === 'skip') nSkip++; else nBill++;
     });
@@ -4529,7 +4547,7 @@ function bahtText(value) {
         const suggestedNo = billNoForDateBatch(r.date, previewCounters);
         const who = String(r.desc || '').replace(/[\d,]+\.\d{2}/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
         const st = stmtState[r.idx], dup = !!st;
-        const tag = st === 'skip' ? 'เคยกดข้ามไว้' : st ? 'เคยเปิดบิลจากสเตทเม้นแล้ว' : '';
+        const tag = st === 'skip' ? 'เคยกดข้ามไว้' : st === 'legacy' ? 'มีบิล ' + (stmtLegacyNo[r.idx] || '') + ' ที่วันที่+ยอดตรงกันแล้ว (ติ๊กเองถ้าต้องการเปิดซ้ำ)' : st ? 'เคยเปิดบิลจากสเตทเม้นแล้ว' : '';
         return '<tr' + (dup ? ' class="stmt-dup"' : '') + '><td><input type="checkbox" class="stmt-chk" data-idx="' + r.idx + '" data-amt="' + r.amount + '"' + (dup ? '' : ' checked') + ' aria-label="เลือกรายการลำดับ ' + (k + 1) + '"></td>' +
         '<td class="stmt-n">' + (k + 1) + '</td>' +
         '<td>' + esc(thDate(r.date)) + (dup ? '<small class="stmt-who" style="color:var(--magenta)">' + tag + '</small>' : '') + '</td>' +
@@ -4634,7 +4652,7 @@ function bahtText(value) {
       if (r.type !== 'in' || !r.key || picked.has(idx)) return;
       const st = stmtState[idx];
       if (st === 'legacy') {
-        const lb = list.find(b => isStmtBill(b) && !b.stmtKey && b.date === r.date && round2(num(b.total)) === round2(num(r.amount)));
+        const lb = list.find(b => !b.stmtKey && String(b.no || '') === String(stmtLegacyNo[idx] || '') && b.date === r.date && round2(num(b.total)) === round2(num(r.amount)));
         if (lb) { lb.stmtKey = r.key; touched.push(lb); }
         led[r.key] = {s: 'bill', t: now};
       } else if (!st) led[r.key] = {s: 'skip', t: now};
