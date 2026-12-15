@@ -4495,7 +4495,7 @@ function bahtText(value) {
   const STMT_DEFAULT_NAME = 'เงินสด';
 
   /* ---- กันนำเข้าซ้ำ: จำ "ลายนิ้วมือ" ของรายการสเตทเม้นแยกจากตัวบิล (ลบ/แก้บิลทีหลังไม่กระทบ) ---- */
-  let stmtShowSeen = false, stmtState = {};
+  let stmtShowSeen = false, stmtState = {}, stmtLegacyNo = {};   // stmtLegacyNo[idx] = เลขบิลเดิมที่จับคู่ได้ (วันที่+ยอด)
   // ลายนิ้วมือ = วันที่|ยอด|ยอดคงเหลือหลังรายการ (ไม่ซ้ำแม้โอนยอดเท่ากันวันเดียวกัน) · ไม่มียอดคงเหลือ = วันที่|ยอด|ลำดับที่ของยอดนั้นในไฟล์
   function stmtRowKey(r, nth) {
     const a = round2(num(r.amount)).toFixed(2);
@@ -4519,14 +4519,16 @@ function bahtText(value) {
     const previewCounters = {};
     // กันซ้ำด้วย "ลายนิ้วมือรายการ" (วันที่|ยอด|ยอดคงเหลือ) ที่จำไว้แยกจากบิล: เคยเปิดบิล / เคยข้าม / บิลเก่าที่ยังไม่มีลายนิ้วมือ (เทียบ วันที่+ยอด ทีละใบ)
     const seen = stmtSeenMap(), nth = {}, legacy = {};
-    store.get('bs_bills', []).filter(b => isStmtBill(b) && !b.stmtKey).forEach(b => { const k = b.date + '|' + round2(num(b.total)); legacy[k] = (legacy[k] || 0) + 1; });
+    // บิลที่ยังไม่มีลายนิ้วมือสเตทเม้น = บิลสเตทเม้นเก่า หรือบิลที่เปิดมือ/ใบกำกับภาษีที่ลูกค้าขอก่อนสเตทเม้นมา → จับคู่ด้วย วันที่ + ยอดรวม (หนึ่งต่อหนึ่ง) กันเปิดซ้ำและไม่กินเลขบิลเพิ่ม
+    store.get('bs_bills', []).filter(b => b && b.date && !b.stmtKey).slice().sort((p, q) => String(p.no) < String(q.no) ? -1 : 1).forEach(b => { const k = b.date + '|' + round2(num(b.total)); (legacy[k] = legacy[k] || []).push(b); });
+    stmtLegacyNo = {};
     stmtState = {};
     let nNew = 0, nBill = 0, nSkip = 0;
     inRows.forEach(r => {
       const k = stmtRowKey(r, nth); r.key = k; stmtRows[r.idx].key = k;
       const lk = r.date + '|' + round2(num(r.amount));
       let st = seen[k] ? seen[k].s : '';
-      if (!st && legacy[lk] > 0) { legacy[lk]--; st = 'legacy'; }
+      if (!st && legacy[lk] && legacy[lk].length) { stmtLegacyNo[r.idx] = legacy[lk].shift().no || ''; st = 'legacy'; }
       stmtState[r.idx] = st;
       if (!st) nNew++; else if (st === 'skip') nSkip++; else nBill++;
     });
@@ -4545,7 +4547,7 @@ function bahtText(value) {
         const suggestedNo = billNoForDateBatch(r.date, previewCounters);
         const who = String(r.desc || '').replace(/[\d,]+\.\d{2}/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
         const st = stmtState[r.idx], dup = !!st;
-        const tag = st === 'skip' ? 'เคยกดข้ามไว้' : st ? 'เคยเปิดบิลจากสเตทเม้นแล้ว' : '';
+        const tag = st === 'skip' ? 'เคยกดข้ามไว้' : st === 'legacy' ? 'มีบิล ' + (stmtLegacyNo[r.idx] || '') + ' ที่วันที่+ยอดตรงกันแล้ว (ติ๊กเองถ้าต้องการเปิดซ้ำ)' : st ? 'เคยเปิดบิลจากสเตทเม้นแล้ว' : '';
         return '<tr' + (dup ? ' class="stmt-dup"' : '') + '><td><input type="checkbox" class="stmt-chk" data-idx="' + r.idx + '" data-amt="' + r.amount + '"' + (dup ? '' : ' checked') + ' aria-label="เลือกรายการลำดับ ' + (k + 1) + '"></td>' +
         '<td class="stmt-n">' + (k + 1) + '</td>' +
         '<td>' + esc(thDate(r.date)) + (dup ? '<small class="stmt-who" style="color:var(--magenta)">' + tag + '</small>' : '') + '</td>' +
@@ -4650,7 +4652,7 @@ function bahtText(value) {
       if (r.type !== 'in' || !r.key || picked.has(idx)) return;
       const st = stmtState[idx];
       if (st === 'legacy') {
-        const lb = list.find(b => isStmtBill(b) && !b.stmtKey && b.date === r.date && round2(num(b.total)) === round2(num(r.amount)));
+        const lb = list.find(b => !b.stmtKey && String(b.no || '') === String(stmtLegacyNo[idx] || '') && b.date === r.date && round2(num(b.total)) === round2(num(r.amount)));
         if (lb) { lb.stmtKey = r.key; touched.push(lb); }
         led[r.key] = {s: 'bill', t: now};
       } else if (!st) led[r.key] = {s: 'skip', t: now};
