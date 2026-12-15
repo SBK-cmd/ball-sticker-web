@@ -1262,10 +1262,12 @@ function bahtText(value) {
       if (billOfBank[x.id]) return ' · <b title="เทียบจากวันที่และยอดเงินที่ตรงกัน">บิล ' + esc(billOfBank[x.id]) + '</b>';
       return Date.now() - bankTs(x) < 31 * 86400000 ? ' · <span title="ไม่พบบิลที่วันที่และยอดตรงกับเงินเข้านี้">ยังไม่มีบิล</span>' : '';
     };
+    const billBtn = x => (canBank && NON_TAX_ACCOUNTS.indexOf(x.account) < 0 && !billOfBank[x.id] && Date.now() - bankTs(x) < 31 * 86400000)
+      ? '<button type="button" class="bk-nbtn" data-bkbill="' + esc(x.id) + '" title="เปิดฟอร์มบิลพร้อมวันที่และยอดจากเงินเข้านี้">เปิดบิลจากรายการนี้</button>' : '';
     const rowIn = x =>
       '<li><span class="bil-time">' + esc(bankInWhen(x, true)) + '</span>' +
       '<span class="bil-mid"><span>' + tagOf(x) + manTag(x) + '</span>' +
-      '<small>' + (x.matchedJobNo ? 'ใบงาน ' + esc(x.matchedJobNo) : 'ยังไม่ผูกใบงาน') + (x.from ? ' · จาก ' + esc(x.from) : '') + billChip(x) + '</small>' + noteLine('in', x) + '</span>' +
+      '<small>' + (x.matchedJobNo ? 'ใบงาน ' + esc(x.matchedJobNo) : 'ยังไม่ผูกใบงาน') + (x.from ? ' · จาก ' + esc(x.from) : '') + billChip(x) + '</small>' + noteLine('in', x) + billBtn(x) + '</span>' +
       '<span class="bil-amt amt-in">' + money(num(x.amount)) + '</span>' + delBtn('in', x) + '</li>' + noteEdit('in', x);
     const rowOut = x =>
       '<li class="is-out"><span class="bil-time">' + esc(bankInWhen(x, true)) + '</span>' +
@@ -1282,6 +1284,34 @@ function bahtText(value) {
     $('bankInList').innerHTML = rows.length ? '<ul class="bankin-list">' + rows.map(([d, x]) => d === 'in' ? rowIn(x) : rowOut(x)).join('') + '</ul>' + moreHtml
       : '<p class="empty">' + (bankListTab === 'out' ? 'ยังไม่มีเงินออกที่ส่งมาจากมือถือ' : bankListTab === 'in' ? 'ยังไม่มีเงินเข้าที่ส่งมาจากมือถือ' : 'ยังไม่มีรายการที่ส่งมาจากมือถือ') + '</p>';
     renderBankInNotifyState();
+  }
+  // เปิดบิลใบกำกับภาษีจากรายการเงินเข้า (SMS): วันที่/บัญชี/ยอดตามเงินเข้า คิดเป็น "รวม VAT แล้ว" ให้ยอดรวมสุทธิ = ยอดเงินเข้าเป๊ะ
+  // ชื่อ/เบอร์/ที่อยู่/รายการดึงจากใบงานที่ผูกไว้ (ถ้ามี) เลขที่เอกสารเป็นเลขถัดไปและแก้ได้ ยังไม่บันทึกจนกว่าจะกด "บันทึกลงประวัติ"
+  function billFromBankIn(id) {
+    const x = (store.get('bs_bank_in', []) || []).find(r => r.id === id);
+    if (!x) return;
+    if (NON_TAX_ACCOUNTS.indexOf(x.account) >= 0) { toast('บัญชีนี้ไม่ออกใบกำกับภาษี'); return; }
+    const amt = round2(num(x.amount));
+    if (!(amt > 0)) return;
+    const j = x.matchedJobNo ? (store.get('bs_jobs', []) || []).find(y => y && y.no === x.matchedJobNo) : null;
+    const rows = j ? (j.items || []).filter(i => (i.name || '').trim()).map(i => ({name: String(i.name).trim() + ((i.note || '').trim() ? ' (' + String(i.note).trim() + ')' : ''), qty: i.qty || 1, tot: num(i.total)})) : [];
+    let its;
+    if (rows.length === 1) its = [{name: rows[0].name, qty: rows[0].qty, price: amt / (num(rows[0].qty) || 1)}];
+    else if (rows.length > 1 && round2(rows.reduce((a, r) => a + r.tot, 0)) === amt) its = rows.map(r => ({name: r.name, qty: r.qty, price: r.tot / (num(r.qty) || 1)}));
+    else its = [{name: rows.length ? rows.map(r => r.name).join(', ') : 'ค่าสติ๊กเกอร์', qty: 1, price: amt}];
+    newBill();
+    $('billDate').value = localISO(new Date(bankTs(x)));
+    $('cName').value = (j && j.jName) || ''; $('cPhone').value = (j && j.jPhone) || ''; $('cAddr').value = (j && j.jAddr) || '';
+    if (j && PAGE_LABEL[j.page]) $('billPage').value = j.page;
+    $('billAccount').value = x.account || ''; $('excludeTax').checked = false;
+    try { syncBillDocFromAccount(); } catch (e) {}
+    $('billDocType').value = 'tax'; try { applyBillDocType(false); } catch (e) {}
+    $('vatMode').value = 'incl'; $('vatMode').dispatchEvent(new Event('change', {bubbles: true}));
+    if ($('itemsVatMode')) $('itemsVatMode').value = 'incl';
+    items = its; renderItems(); renderBill(); showTab('bill');
+    openBillEdit(null, 'เปิดบิลจากเงินเข้า ' + money(amt));
+    const ok = round2(totals().total) === amt;
+    toast(ok ? 'เปิดบิลจากเงินเข้า ' + money(amt) + ' แล้ว (รวม VAT) · ตรวจชื่อลูกค้ากับเลขที่เอกสารแล้วกด “บันทึกลงประวัติ”' : 'ยอดรวมไม่เท่าเงินเข้า ' + money(amt) + ' · แก้รายการให้รวมเท่ากันก่อนบันทึก');
   }
   // โน้ตประจำยอดเงินเข้า/ออก (เจ้าของเท่านั้น) — เก็บในรายการเดิม ซิงก์ขึ้นคลาวด์
   function saveBankNote(dir, id) {
@@ -4533,6 +4563,21 @@ function bahtText(value) {
       if (!st) nNew++; else if (st === 'skip') nSkip++; else nBill++;
     });
     const nSeen = nBill + nSkip;
+    // เลขบิลที่เจ้าของจดไว้ในโน้ตของรายการเงินเข้า SMS (เช่น BS69120017) → ใช้เป็นเลขเสนอของแถวสเตทเม้นที่วันที่+ยอดตรงกัน (จับคู่หนึ่งต่อหนึ่ง ข้ามเลขที่มีบิลใช้แล้ว)
+    const stmtNoteNo = {};
+    (() => {
+      const taken = {}, used = {};
+      store.get('bs_bills', []).forEach(b => { if (b && b.no) taken[String(b.no).toUpperCase()] = 1; });
+      const ins = (store.get('bs_bank_in', []) || []).filter(x => NON_TAX_ACCOUNTS.indexOf(x.account) < 0 && /BS\d{8}/i.test(x.note || '')).slice().sort((p, q) => bankTs(p) - bankTs(q));
+      inRows.forEach(r => {
+        if (stmtState[r.idx]) return;
+        const x = ins.find(y => !used[y.id] && localISO(new Date(bankTs(y))) === r.date && round2(num(y.amount)) === round2(num(r.amount)));
+        if (!x) return;
+        const no = /BS\d{8}/i.exec(x.note)[0].toUpperCase();
+        if (taken[no]) return;
+        used[x.id] = 1; taken[no] = 1; stmtNoteNo[r.idx] = no;
+      });
+    })();
     const shown = inRows.filter(r => stmtShowSeen || !stmtState[r.idx]);
     $('stmtCount').textContent = inRows.length
       ? 'พบรายการเงินเข้า ' + inRows.length + ' รายการ · ใหม่ ' + nNew + ' · เคยเปิดบิลแล้ว ' + nBill + ' · เคยข้าม ' + nSkip + ' — เลือกรายการที่ต้องการแล้วกด “เปิดบิลที่เลือก”'
@@ -4544,7 +4589,7 @@ function bahtText(value) {
       '<th class="stmt-n">#</th><th>วันที่</th><th class="r">จำนวนเงิน</th><th>รายละเอียดจากสเตทเม้น</th><th class="r">คงเหลือ</th><th>เลขที่ใบกำกับ (แก้ไขได้)</th><th>ชื่อลูกค้า (แก้ไขได้)</th></tr></thead><tbody>' +
       (shown.length ? shown : []).map(r => {
         const k = inRows.indexOf(r);
-        const suggestedNo = billNoForDateBatch(r.date, previewCounters);
+        const suggestedNo = stmtNoteNo[r.idx] || billNoForDateBatch(r.date, previewCounters);
         const who = String(r.desc || '').replace(/[\d,]+\.\d{2}/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
         const st = stmtState[r.idx], dup = !!st;
         const tag = st === 'skip' ? 'เคยกดข้ามไว้' : st === 'legacy' ? 'มีบิล ' + (stmtLegacyNo[r.idx] || '') + ' ที่วันที่+ยอดตรงกันแล้ว (ติ๊กเองถ้าต้องการเปิดซ้ำ)' : st ? 'เคยเปิดบิลจากสเตทเม้นแล้ว' : '';
@@ -4554,7 +4599,7 @@ function bahtText(value) {
         '<td class="r"><b>' + money(r.amount) + '</b></td>' +
         '<td class="stmt-desc">' + esc(String(r.desc || '').replace(/\s+/g, ' ').trim() || '—') + '</td>' +
         '<td class="r">' + (r.bal != null ? money(r.bal) : '—') + '</td>' +
-        '<td class="stmt-no-cell"><input class="stmt-no" type="text" data-idx="' + r.idx + '" value="' + esc(suggestedNo) + '" placeholder="เลขที่ใบกำกับ"></td>' +
+        '<td class="stmt-no-cell"><input class="stmt-no" type="text" data-idx="' + r.idx + '" value="' + esc(suggestedNo) + '" placeholder="เลขที่ใบกำกับ"' + (stmtNoteNo[r.idx] ? ' title="เลขจากโน้ตของรายการเงินเข้า SMS"' : '') + '></td>' +
         '<td class="stmt-name-cell"><input class="stmt-name" type="text" data-idx="' + r.idx + '" value="' + esc(STMT_DEFAULT_NAME) + '" placeholder="ชื่อลูกค้า"></td></tr>';
       }).join('') + '</tbody>';
     if (inRows.length && !shown.length) $('stmtTable').innerHTML = '<tbody><tr><td style="padding:14px">ไม่มีรายการใหม่ในไฟล์นี้ — ทุกรายการเคยนำเข้าหรือเคยข้ามแล้ว</td></tr></tbody>';
@@ -10264,6 +10309,8 @@ function bahtText(value) {
       else { bankListLimit = BANK_LIST_STEP; const c = $('dashBankInCard'); if (c && c.getBoundingClientRect().top < 0) c.scrollIntoView({block: 'start', behavior: 'smooth'}); }
       renderBankIn(); return;
     }
+    const bb = e.target.closest('[data-bkbill]');
+    if (bb && canBank) { billFromBankIn(bb.dataset.bkbill); return; }
     const nb = e.target.closest('[data-bknote]');
     if (nb && canBank) { bankNoteEdit = nb.dataset.id; renderBankIn(); setTimeout(() => { const i = $('bkNoteInput'); if (i) { i.focus(); i.select(); } }, 30); return; }
     if (e.target.closest('[data-bkncancel]')) { bankNoteEdit = null; renderBankIn(); return; }
