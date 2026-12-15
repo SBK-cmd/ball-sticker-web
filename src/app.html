@@ -5834,6 +5834,9 @@ function bahtText(value) {
     $('billDocType').value = 'tax'; try { applyBillDocType(false); } catch (e) {}
     $('vatMode').value = 'incl'; $('vatMode').dispatchEvent(new Event('change', {bubbles: true}));
     if ($('itemsVatMode')) $('itemsVatMode').value = 'incl';
+    // ถ้าเจ้าของจดเลขบิลไว้ในโน้ตของเงินเข้า (เช่น BS69120018) ใช้เลขนั้น (ถ้ายังไม่มีบิลใช้เลขนี้) ไม่งั้นใช้เลขถัดไปตามปกติ — ตั้งหลังสลับประเภท/บัญชี เพราะขั้นนั้นรีเซ็ตเลขเอกสาร
+    const nm = /BS\d{8}/i.exec(x.note || '');
+    if (nm) { const no = nm[0].toUpperCase(); if (!store.get('bs_bills', []).some(b => b && String(b.no).toUpperCase() === no)) $('billNo').value = no; }
     items = its; renderItems(); renderBill(); showTab('bill');
     openBillEdit(null, 'เปิดบิลจากเงินเข้า ' + money(amt));
     const ok = round2(totals().total) === amt;
