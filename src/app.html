@@ -7926,7 +7926,7 @@ function bahtText(value) {
   function reportSalesRows(sel) {
     // บิลที่ติ๊ก "ไม่นับในรายงานภาษีขาย" ไว้ จะยังเก็บอยู่ในประวัติเอกสารตามปกติ แค่ไม่ถูกนำมารวมในรายงาน/CSV ชุดนี้
     const list = store.get('bs_bills', []).filter(b => !sel || monthKey(b.date) === sel).filter(b => !b.excludeTax)
-      .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no || '').localeCompare(String(b.no || ''), 'en', {numeric: true}));   // วันเดียวกันเรียงตามเลขที่ใบกำกับ (เดิมเรียงแค่วันที่ เลขวันเดียวกันเลยสลับลำดับ เช่น 0011 มาก่อน 0009)
     return list.map(b => { const c = billCalc(b); return {date: b.date, no: b.no, name: b.cName, tax: b.cTax, base: c.base, vat: c.vat, total: c.total}; });
   }
   function reportPurchRows(sel) {
