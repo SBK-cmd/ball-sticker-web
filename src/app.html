@@ -4892,8 +4892,18 @@ function bahtText(value) {
   function jobDelivered(j) {
     if (j && j.status === 'received') return true;   // ร้านกดว่าลูกค้ารับแล้ว (เช่น มารับหน้าร้าน)
     if (!j || !j.trackCode || (j.status || '') !== 'shipped') return false;
-    const t = store.get('bs_tracking', []).find(t => normCode(t.code) === normCode(j.trackCode));
-    return !!t && t.status === 'delivered';
+    const st = trackStatusByCode()[normCode(j.trackCode)];   // ทำตารางเลขพัสดุครั้งเดียวต่อข้อมูลชุดนั้น (เดิมอ่าน+แปลง JSON ใหม่ทุกใบงาน → เปิดแอปช้า)
+    return st === 'delivered';
+  }
+  let _tsRaw = null, _tsMap = null;
+  function trackStatusByCode() {
+    let raw = null;
+    try { if (storageOK && !('bs_tracking' in memOnly)) raw = localStorage.getItem('bs_tracking') || ''; } catch (e) {}
+    if (raw !== null && raw === _tsRaw && _tsMap) return _tsMap;
+    const m = {};
+    store.get('bs_tracking', []).forEach(t => { const c = normCode(t.code); if (!(c in m)) m[c] = t.status; });   // ใบแรกที่เลขตรงเป็นตัวชี้ขาด เหมือนเดิม (find)
+    _tsRaw = raw; _tsMap = m;
+    return m;
   }
   function siblingJobsOf(rec) {
     const nm = String(rec.jName || '').trim(); if (!nm) return [];
