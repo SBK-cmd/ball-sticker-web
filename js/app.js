@@ -241,15 +241,21 @@ function bahtText(value) {
   const renderQ = new Map();
   function watchCloud(col, key, onChange, qf) {   // qf (ไม่บังคับ) = ฟังก์ชันจำกัดคำถาม เช่น ล่าสุด N รายการ
     if (!cloudDb) return;
-    (qf ? qf(cloudDb.collection(col)) : cloudDb.collection(col)).onSnapshot({includeMetadataChanges: false}, snap => {
+    return (qf ? qf(cloudDb.collection(col)) : cloudDb.collection(col)).onSnapshot({includeMetadataChanges: false}, snap => {
       countReads(col, snap);
+      const recs = []; snap.forEach(d => recs.push(Object.assign({id: d.id}, d.data())));
+      applyCloudList(col, key, recs, onChange, null);
+    }, err => { console.error(col + ' sync error', err); cloudStatus = 'error'; onChange(); });
+  }
+  // keepLocal(rec) (ไม่บังคับ): รายการในเครื่องที่ไม่อยู่ในผลคลาวด์ ถ้าคืนค่าจริง = เก็บไว้ (ใช้กับการโหลดใบงานบางส่วน ของเก่าที่ไม่ได้ดึงมาจะไม่ถูกลบจากเครื่อง)
+  function applyCloudList(col, key, recs, onChange, keepLocal) {
+    {
       // ถ้าเอกสารจากคลาวด์ยังไม่มีรูป (เพราะกำลังอัปโหลดขึ้น Cloudinary อยู่เบื้องหลัง) แต่เครื่องนี้มีรูปอยู่แล้ว ให้ใช้รูปเดิมไปก่อน
       // กันไม่ให้รูปกะพริบหายระหว่างรอสักครู่ที่รูปกำลังอัปโหลด
       const prevById = {};
       (store.get(key, []) || []).forEach(r => { if (r && r.id) prevById[r.id] = r; });
       const list = [];
-      snap.forEach(d => {
-        const rec = Object.assign({id: d.id}, d.data());
+      recs.forEach(rec => {
         const prev = prevById[rec.id];
         if (prev) {
           if ((rec.photos == null || (Array.isArray(rec.photos) && !rec.photos.length)) && prev.photos && prev.photos.length) rec.photos = prev.photos;
@@ -259,6 +265,7 @@ function bahtText(value) {
         }
         list.push(rec);
       });
+      if (keepLocal) { const got = {}; list.forEach(r => { got[r.id] = 1; }); Object.keys(prevById).forEach(id => { if (!got[id] && keepLocal(prevById[id])) list.push(prevById[id]); }); }
       {   // รายการที่ยังรอส่งขึ้นคลาวด์ (ไม่อยู่ในสแนปช็อต) → เก็บไว้ในเครื่อง + ส่งใหม่ ไม่ให้หาย
         const pend = pendGet(), have = {}; list.forEach(r => { have[r.id] = 1; });
         Object.keys(pend).forEach(k => {
@@ -277,8 +284,43 @@ function bahtText(value) {
         const fns = Array.from(renderQ.values()); renderQ.clear(); renderQ.t = 0;
         fns.forEach((fn, i) => setTimeout(() => { try { fn(); } catch (e) { console.error(e); } }, i * 30));
       }, 150);
-    }, err => { console.error(col + ' sync error', err); cloudStatus = 'error'; onChange(); });
+    }
   }
+  // ใบงาน: ตอนเปิดแอปโหลดเฉพาะ (1) 7 วันล่าสุด (2) ที่ยังไม่เสร็จ (3) ของร้านส่ง — ของเก่ากว่านั้นดึงตอนค้นหา/กดโหลดทั้งหมด
+  // ใบงานเก่าที่เครื่องนี้เคยมีอยู่แล้วยังเก็บไว้ตามเดิม (ไม่ลบ) · ไม่เก็บค่านี้ข้ามการเปิดแอป
+  const JOB_RECENT_DAYS = 7, JOB_OPEN_ST = ['pending', 'filed', 'printed', 'pickup'];
+  let jobsFull = false, jobsUnsubs = [];
+  const jobCutoffISO = () => { const d = new Date(Date.now() - JOB_RECENT_DAYS * 86400000), z = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
+  const jobsPartial = () => !jobsFull && !!cloudDb;
+  function watchJobs(onChange) {
+    if (!cloudDb) return;
+    jobsUnsubs.forEach(f => { try { f(); } catch (e) {} }); jobsUnsubs = [];
+    if (jobsFull) { const u = watchCloud('jobs', 'bs_jobs', onChange); if (u) jobsUnsubs.push(u); return; }
+    const cut = jobCutoffISO();
+    const parts = [
+      {q: c => c.where('date', '>=', cut), m: r => String(r.date || '') >= cut},
+      {q: c => c.where('status', 'in', JOB_OPEN_ST), m: r => JOB_OPEN_ST.indexOf(r.status || 'pending') >= 0},
+      {q: c => c.where('wholesale', '==', true), m: r => r.wholesale === true}
+    ];
+    const got = parts.map(() => null);
+    parts.forEach((pt, i) => {
+      const u = pt.q(cloudDb.collection('jobs')).onSnapshot({includeMetadataChanges: false}, snap => {
+        countReads('jobs', snap);
+        const m = {}; snap.forEach(d => { m[d.id] = Object.assign({id: d.id}, d.data()); });
+        got[i] = m;
+        if (got.some(x => !x)) return;   // รอให้ครบทั้ง 3 ชุดก่อนค่อยลงเครื่อง (กันลบของที่ยังมาไม่ถึง)
+        const all = {}; got.forEach(x => Object.keys(x).forEach(id => { all[id] = x[id]; }));
+        applyCloudList('jobs', 'bs_jobs', Object.keys(all).map(id => all[id]), onChange, r => !parts.some(p => p.m(r)));   // ในเครื่องที่ "เข้าเงื่อนไขแต่คลาวด์ไม่มี" = ถูกลบแล้ว · ที่ไม่เข้าเงื่อนไข (เก่า) = เก็บไว้
+      }, err => { console.error('jobs sync error', err); cloudStatus = 'error'; onChange(); });
+      jobsUnsubs.push(u);
+    });
+  }
+  function jobsLoadAll() {
+    if (jobsFull || !cloudDb) return;
+    jobsFull = true; toast('กำลังโหลดใบงานเก่าทั้งหมด…');
+    watchJobs(jobsOnChange);
+  }
+  let jobsOnChange = () => {};
   // รวมรายการพัสดุที่ "เลขพัสดุและชื่อลูกค้าตรงกัน" ให้เหลือแถวเดียว (ทำครั้งเดียวต่อเบราว์เซอร์ หลังข้อมูลจากคลาวด์โหลดเสร็จ)
   // แถวที่เลขตรงแต่ชื่อต่างกันจะไม่ถูกแตะต้อง และสำรองข้อมูลก่อนรวมทุกครั้ง
   const TRACK_AUTOMERGE_FLAG = 'bs_tracking_automerge_v1';
@@ -524,6 +566,8 @@ function bahtText(value) {
       if (renderFn) renderFn();
     })();
   }
+  const jobsPartNotice = () => jobsPartial() ? '<p class="notice jobs-part">แสดงใบงาน 7 วันล่าสุด + ที่ยังไม่เสร็จ + ของร้านส่ง · ใบงานเก่ากว่านั้นค้นได้ (ค้นแล้วโหลดให้เอง) <button type="button" class="bk-nbtn" data-jobsall="1">โหลดทั้งหมด</button></p>' : '';
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-jobsall]'); if (b) jobsLoadAll(); });
   function cloudNotice() {
     if (cloudStatus === 'on') return '<details class="cloud-mini"><summary>☁ ซิงก์แล้ว · อ่านวันนี้ ~' + readsToday().toLocaleString() + '</summary><div>ทุกเครื่องเห็นข้อมูลเดียวกัน · โควตาฟรีรวมทุกเครื่อง 50,000/วัน' + (readsBreakdown() ? '<br>อ่านมากสุด: ' + readsBreakdown() : '') + '</div></details>';
     if (cloudStatus === 'connecting') return '<p class="notice">กำลังเชื่อมต่อคลาวด์…</p>';
@@ -7327,7 +7371,7 @@ function bahtText(value) {
     try { renderCustomerDatalist(); } catch (e) {}
     const jobMadeAt = j => { const m = /^j(\d{13})/.exec(String(j.id || '')); return m ? +m[1] : (j.savedAt || 0); };   // เวลาสร้างใบ (id = 'j' + เวลา) ไม่ใช่เวลาแก้ล่าสุด
     const list = store.get('bs_jobs', []).slice().sort((a, b) => jobMadeAt(b) - jobMadeAt(a) || (b.savedAt || 0) - (a.savedAt || 0));   // ใหม่สุดบน: ตามเวลาที่สร้างใบ
-    const notice = cloudNotice() || (storageOK ? '' : '<p class="notice">เบราว์เซอร์นี้ไม่อนุญาตให้เก็บข้อมูลถาวร ประวัติจะอยู่จนกว่าจะปิดหน้านี้ ควรดาวน์โหลด PDF เก็บไว้ทุกครั้ง</p>');
+    const notice = jobsPartNotice() + (cloudNotice() || (storageOK ? '' : '<p class="notice">เบราว์เซอร์นี้ไม่อนุญาตให้เก็บข้อมูลถาวร ประวัติจะอยู่จนกว่าจะปิดหน้านี้ ควรดาวน์โหลด PDF เก็บไว้ทุกครั้ง</p>'));
     if (!list.length) { $('jobHistory')._jhKey = null; $('jobHistory').innerHTML = notice + '<p class="empty">ยังไม่มีใบคอนเฟิร์มงานที่บันทึก กด “บันทึกลงประวัติ” เพื่อเก็บไว้เปิดแก้ไขภายหลัง</p>'; return; }
     const q = $('jobHistSearch') ? $('jobHistSearch').value : '';
     const fSt = $('jobFiltSt') ? $('jobFiltSt').value : '', fPg = $('jobFiltPg') ? $('jobFiltPg').value : '';
@@ -7354,6 +7398,7 @@ function bahtText(value) {
     const rcvBar = (hiddenN || (renderJobHistory._showRcv && !String(q || '').trim() && !fSt)) ? '<p class="hint rcv-bar">' + (hideRcv ? 'ซ่อนงานเสร็จสิ้น (ลูกค้ารับแล้ว) ' + hiddenN + ' ใบ · ค้นชื่อลูกค้า หรือเลือกตัวกรอง “เสร็จสิ้น” เพื่อดู ' : 'กำลังแสดงงานเสร็จสิ้นด้วย ') + '<button type="button" class="rcv-toggle">' + (hideRcv ? 'แสดง' : 'ซ่อน') + '</button></p>' : '';
     // ค้นหาได้ทั้งชื่อลูกค้า เลขที่ใบงาน เบอร์โทร เลขพัสดุ · ตอนพิมพ์ค้นหา ค้นทุกใบ ไม่สนตัวกรองสถานะ/เพจ/ซ่อนงานที่รับแล้ว
     const qq = String(q || '').trim();
+    if (qq.length >= 2 && jobsPartial()) setTimeout(jobsLoadAll, 0);   // ค้นหา = ต้องค้นทุกใบ → โหลดใบงานเก่าให้
     const hitJ = j => [j.jName, j.no, j.jPhone, j.trackCode].some(t => String(t || '').trim() && matchesSearch(t, qq));
     const shown = qq ? list.filter(hitJ) : list.filter(j => accOk(j) && !(hideRcv && isRcv(j)) && matchesSearch(j.jName, q) && (!fPg || (j.page || 'ball') === fPg) && (!fSt || (fSt === 'delivered' ? isRcv(j) : fSt === 'notrack' ? ((j.status || 'pending') === 'shipped' && !j.trackCode) : ((j.status || 'pending') === fSt && !(fSt === 'shipped' && isRcv(j))))));
     if (!shown.length) { $('jobHistory')._jhKey = null; $('jobHistory').innerHTML = notice + rcvBar + '<p class="empty">ไม่พบใบงาน' + (q ? ' ที่ตรงกับ “' + esc(q) + '” (ค้นชื่อลูกค้า เลขที่ใบงาน เบอร์โทร เลขพัสดุ)' : '') + (fSt || fPg || fAc ? ' ตามตัวกรองที่เลือก' : '') + '</p>'; return; }
@@ -12098,7 +12143,8 @@ function bahtText(value) {
   // กันไม่ให้ยิง request ไปตอนยังไม่ได้ล็อกอิน ซึ่งจะโดนกฎความปลอดภัยของ Firestore ปฏิเสธ
   (window.__bsAuthReady || Promise.resolve()).then(function () {
     watchCloud('bills', 'bs_bills', renderHistory);
-    watchCloud('jobs', 'bs_jobs', () => { renderJobHistory(true); if (canCutRemote) { try { renderCutq(); } catch (e) { console.error(e); } } });
+    jobsOnChange = () => { renderJobHistory(true); if (canCutRemote) { try { renderCutq(); } catch (e) { console.error(e); } } };
+    watchJobs(jobsOnChange);
     if (can('design')) watchCloud('designs', 'bs_designs', () => { renderDesign(); if ($('panel-design') && $('panel-design').classList.contains('active')) dsMarkSeen(); else updateDsBadge(); });
     watchCloud('notifs', NOTIF_KEY, onNotifsChanged);
     watchCloud('wholesale', 'bs_wholesale', renderWholesaleHistory);
@@ -12134,15 +12180,15 @@ function bahtText(value) {
       }
     }
   });
-  $('dashMonth').addEventListener('change', renderDash);
-  $('dash-all').addEventListener('click', () => { $('dashMonth').value = ''; renderDash(); });
+  $('dashMonth').addEventListener('change', () => { jobsLoadAll(); renderDash(); });
+  $('dash-all').addEventListener('click', () => { jobsLoadAll(); $('dashMonth').value = ''; renderDash(); });
   $('dash-go-report').addEventListener('click', () => { $('reportMonth').value = $('dashMonth').value; showTab('report'); });
   if ($('dashCatBillBtn')) $('dashCatBillBtn').addEventListener('click', () => showTab('bill'));
   if ($('dashCatJobBtn')) $('dashCatJobBtn').addEventListener('click', () => { showTab('confirm'); newJob(); openJobModal(); });
   if ($('dashCatWholesaleBtn')) $('dashCatWholesaleBtn').addEventListener('click', () => showTab('wholesale'));
   if ($('dashCatPurchBtn')) $('dashCatPurchBtn').addEventListener('click', () => showTab('purchase'));
   if ($('dashCatReportBtn')) $('dashCatReportBtn').addEventListener('click', () => { $('reportMonth').value = $('dashMonth').value; showTab('report'); });
-  $('reportMonth').addEventListener('change', renderReport);
+  $('reportMonth').addEventListener('change', () => { jobsLoadAll(); renderReport(); });
   $('report-all').addEventListener('click', () => { $('reportMonth').value = ''; renderReport(); });
   $('report-csv-sales').addEventListener('click', () => exportReportCsv('sales'));
   $('report-csv-purch').addEventListener('click', () => exportReportCsv('purchase'));
