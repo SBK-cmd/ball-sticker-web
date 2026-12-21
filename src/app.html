@@ -5622,7 +5622,7 @@ function bahtText(value) {
     $('bibMeta').textContent = (fresh.length > 1 ? 'ล่าสุด ' : '') + 'บัญชี' + (last.account || '-') + ' · ' + bankInWhen(last, true);
     $('bankInBanner').hidden = false;
     clearTimeout(bankInTimer);
-    bankInTimer = setTimeout(() => { $('bankInBanner').hidden = true; }, 15000);
+    bankInTimer = setTimeout(() => { $('bankInBanner').hidden = true; }, live ? 8000 : 5000);   // เดิม 15 วิ · เปิดแอปแล้วเจอของที่เข้าไปก่อนหน้า (ไม่ใช่เข้าสดๆ) = 5 วิ
     if (live) {
       playChime();
       if (document.hidden) sysNotify($('bibAmount').textContent, $('bibMeta').textContent);
@@ -14612,6 +14612,7 @@ function bahtText(value) {
   $('img-confirm').addEventListener('click', imgConfirm);
   document.addEventListener('pointerdown', unlockAudio, {once: true});
   $('bibClose').addEventListener('click', () => { $('bankInBanner').hidden = true; });
+  $('bankInBanner').addEventListener('click', e => { if (!e.target.closest('#bibView, .bib-view')) { $('bankInBanner').hidden = true; clearTimeout(bankInTimer); } });   // แตะที่แถบ = ปิด (ปุ่ม ดู ยังพาไปหน้าเงินเข้า)
   $('bibView').addEventListener('click', goBankInCard);
   $('bellBtn').addEventListener('click', e => { e.stopPropagation(); if ($('bellPanel').hidden) openBell(); else closeBell(); });
   $('bellAll').addEventListener('click', goBankInCard);
